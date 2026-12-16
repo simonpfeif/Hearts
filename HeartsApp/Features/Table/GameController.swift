@@ -40,6 +40,18 @@ final class GameController {
     private(set) var lastHandResult: HandResult?
     private(set) var toast: String?
 
+    // Pass animation
+    /// While set, the hand shows these cards instead of the engine's hand (mid-pass).
+    private(set) var handOverride: [Card]?
+    /// Cards you passed, drawn flying from your hand to `outgoingTarget`.
+    private(set) var outgoingCards: [Card] = []
+    private(set) var outgoingTarget = 1
+    private(set) var outgoingLaunched = false
+    /// Where new cards in your hand fly in from.
+    private(set) var handEntryOffset = CGSize(width: 0, height: 160)
+    /// Shown in the status line right after the exchange.
+    private(set) var passBanner: String?
+
     /// Seconds between CPU plays.
     var cpuDelay: Double
     /// Seconds a finished trick stays on the table (tap to skip).
@@ -51,7 +63,7 @@ final class GameController {
     var autopilotPassOnly = false
 
     init(rules: RuleSet, tiers: [BotTier], seed: UInt64 = .random(in: 0...UInt64.max),
-         cpuDelay: Double = 0.55, trickPause: Double = 2.0, autoPlayForcedMoves: Bool = true) {
+         cpuDelay: Double = 0.4, trickPause: Double = 1.1, autoPlayForcedMoves: Bool = false) {
         precondition(tiers.count == 3)
         state = GameState(rules: rules, seed: seed)
         var rng = SeededRNG(seed: seed ^ 0x5EED)
@@ -82,9 +94,19 @@ final class GameController {
 
     // MARK: - Derived
 
-    var myHand: [Card] { state.hands[Self.you] }
+    var myHand: [Card] { handOverride ?? state.hands[Self.you] }
+
+    /// Screen direction of a seat relative to your hand, for card flights.
+    static func flightOffset(toward seat: Int) -> CGSize {
+        switch seat {
+        case 1: CGSize(width: -320, height: -300)
+        case 2: CGSize(width: 0, height: -520)
+        case 3: CGSize(width: 320, height: -300)
+        default: CGSize(width: 0, height: 160)
+        }
+    }
     var isMyTurn: Bool { state.turn == Self.you && !isBusy }
-    var isPassing: Bool { state.phase == .passing && state.passes[Self.you] == nil }
+    var isPassing: Bool { state.phase == .passing && state.passes[Self.you] == nil && !isBusy }
     var legalCards: Set<Card> { isMyTurn ? Set(state.legalPlays(for: Self.you)) : [] }
 
     /// You hold the 2♣ and the game is waiting for you to start it.
@@ -116,7 +138,9 @@ final class GameController {
         case .passing:
             isPassing ? "Pick 3 cards to pass \(state.passDirection.rawValue)" : "Passing…"
         case .playing:
-            if let held = heldTrick, let winner = held.winner {
+            if let passBanner {
+                passBanner
+            } else if let held = heldTrick, let winner = held.winner {
                 winner == Self.you ? "You take the trick · tap to continue"
                     : "\(players[winner].name) takes the trick · tap to continue"
             } else if mustLeadTwoOfClubs {
@@ -163,13 +187,47 @@ final class GameController {
     func confirmPass() {
         guard isPassing, selectedPass.count == GameState.passCount else { return }
         let cards = Array(selectedPass)
-        withAnimation(Theme.bouncy) {
+        let direction = state.passDirection
+        let target = direction.target(from: Self.you)
+        // The seat whose pass lands with you.
+        let giver = (0..<4).first { direction.target(from: $0) == Self.you }!
+        let keep = state.hands[Self.you].filter { !cards.contains($0) }
+
+        isBusy = true
+        Task {
+            // 1. Your three cards lift out of the hand and fly to the receiver.
+            outgoingTarget = target
+            outgoingLaunched = false
+            outgoingCards = cards.sorted()
+            withAnimation(.smooth(duration: 0.3)) {
+                handOverride = keep
+                selectedPass = []
+            }
+            try? await Task.sleep(for: .seconds(0.15)) // a beat with the cards lifted
+            Haptics.thud()
+            withAnimation(.smooth(duration: 0.55)) { outgoingLaunched = true }
+            try? await Task.sleep(for: .seconds(0.6))
+            outgoingCards = []
+            outgoingLaunched = false
+
+            // 2. The exchange happens; the new cards fly in from the giver.
+            handEntryOffset = Self.flightOffset(toward: giver)
+            passBanner = "\(players[giver].name) passed you 3 cards"
             _ = try? state.apply(.pass(seat: Self.you, cards: cards))
-            selectedPass = []
-            recentlyReceived = Set(state.received[Self.you])
+            try? await Task.sleep(for: .milliseconds(20))
+            withAnimation(.smooth(duration: 0.5)) {
+                handOverride = nil
+                recentlyReceived = Set(state.received[Self.you])
+            }
+            Haptics.tap()
+
+            // 3. A moment to look at them before play starts.
+            try? await Task.sleep(for: .seconds(1.3))
+            handEntryOffset = CGSize(width: 0, height: 160)
+            withAnimation(.easeOut(duration: 0.2)) { passBanner = nil }
+            isBusy = false
+            await runCPUs()
         }
-        Haptics.thud()
-        Task { await runCPUs() }
     }
 
     func play(_ card: Card) {
@@ -260,8 +318,8 @@ final class GameController {
                 sweepTarget = seat
                 // Let the new transition target render before removing the cards.
                 try? await Task.sleep(for: .milliseconds(30))
-                withAnimation(.easeIn(duration: 0.3)) { heldTrick = nil }
-                try? await Task.sleep(for: .seconds(0.3))
+                withAnimation(.smooth(duration: 0.3)) { heldTrick = nil }
+                try? await Task.sleep(for: .seconds(0.22))
                 sweepTarget = nil
                 if seat == Self.you && points >= 13 { Haptics.warning() }
                 else if seat == Self.you && points > 0 { Haptics.thud() }

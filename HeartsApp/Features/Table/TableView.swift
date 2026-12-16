@@ -5,6 +5,7 @@ struct TableView: View {
     @State var game: GameController
     var onExit: () -> Void
     var onPlayAgain: () -> Void
+    @Namespace private var cardSpace
 
     var body: some View {
         ZStack {
@@ -24,7 +25,7 @@ struct TableView: View {
                 HStack(alignment: .center) {
                     SeatView(player: game.players[1], game: game)
                     Spacer(minLength: 0)
-                    TrickView(game: game)
+                    TrickView(game: game, cardSpace: cardSpace)
                     Spacer(minLength: 0)
                     SeatView(player: game.players[3], game: game)
                 }
@@ -34,9 +35,11 @@ struct TableView: View {
                 YouStrip(game: game)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 22)
-                HandView(game: game)
+                HandView(game: game, cardSpace: cardSpace)
                     .padding(.bottom, 4)
             }
+
+            PassFlightView(game: game)
 
             if let toast = game.toast {
                 Text(toast)
@@ -158,6 +161,7 @@ struct SeatView: View {
 
 struct TrickView: View {
     let game: GameController
+    let cardSpace: Namespace.ID
     private let cardWidth: CGFloat = 58
 
     var body: some View {
@@ -166,11 +170,15 @@ struct TrickView: View {
                 ForEach(trick.plays, id: \.card) { play in
                     CardView(card: play.card, width: cardWidth)
                         .rotationEffect(.degrees(rotation(for: play.seat)))
+                        .matchedGeometryEffect(id: play.card, in: cardSpace)
                         .offset(position(for: play.seat))
                         .zIndex(Double(trick.plays.firstIndex(of: play) ?? 0))
                         .transition(.asymmetric(
-                            insertion: .offset(entry(for: play.seat)).combined(with: .scale(scale: 0.7)),
-                            removal: .offset(sweep).combined(with: .scale(scale: 0.4)).combined(with: .opacity)
+                            // Your cards glide in from your hand via the matched geometry.
+                            insertion: play.seat == GameController.you
+                                ? .identity
+                                : .offset(entry(for: play.seat)).combined(with: .scale(scale: 0.6)).combined(with: .opacity),
+                            removal: .offset(sweep).combined(with: .scale(scale: 0.5)).combined(with: .opacity)
                         ))
                 }
             }
@@ -208,6 +216,7 @@ struct TrickView: View {
 
 struct HandView: View {
     let game: GameController
+    let cardSpace: Namespace.ID
 
     var body: some View {
         GeometryReader { geo in
@@ -230,15 +239,20 @@ struct HandView: View {
                                     .strokeBorder(Theme.gold, lineWidth: 3)
                             }
                         }
-                        .offset(y: selected ? -26 : (game.isMyTurn && legal.contains(card) ? -6 : 0))
+                        .matchedGeometryEffect(id: card, in: cardSpace)
+                        .offset(y: selected ? -26 : 0)
                         .modifier(StartPulse(active: game.mustLeadTwoOfClubs && card == .twoOfClubs, width: width))
                         .onTapGesture { tap(card) }
-                        .transition(.asymmetric(insertion: .offset(y: 200), removal: .offset(y: -120).combined(with: .opacity)))
+                        .transition(.asymmetric(
+                            insertion: .offset(game.handEntryOffset).combined(with: .opacity),
+                            // Played cards glide to the trick via matched geometry; passed cards use PassFlightView.
+                            removal: .identity
+                        ))
                 }
             }
             .frame(maxWidth: .infinity)
             .animation(Theme.snappy, value: game.selectedPass)
-            .animation(Theme.snappy, value: game.isMyTurn)
+            .animation(.easeOut(duration: 0.15), value: game.isMyTurn)
         }
         .frame(height: 120)
     }
@@ -341,5 +355,41 @@ struct YouStrip: View {
         }
         .foregroundStyle(.white)
         .frame(height: 30)
+    }
+}
+
+// MARK: - Passing flight
+
+/// Your passed cards: they lift out of your hand as a small fan, then fly to the receiver's seat.
+struct PassFlightView: View {
+    let game: GameController
+
+    var body: some View {
+        GeometryReader { geo in
+            let launched = game.outgoingLaunched
+            let start = CGPoint(x: geo.size.width / 2, y: geo.size.height - 95)
+            let end = seatPoint(game.outgoingTarget, in: geo.size)
+            ForEach(Array(game.outgoingCards.enumerated()), id: \.element) { index, card in
+                let spread = CGFloat(index - 1)
+                CardView(card: card, width: 66)
+                    .rotationEffect(.degrees(Double(spread) * (launched ? 6 : 9)))
+                    .scaleEffect(launched ? 0.45 : 1)
+                    .opacity(launched ? 0.85 : 1)
+                    .position(launched
+                              ? CGPoint(x: end.x + spread * 8, y: end.y)
+                              : CGPoint(x: start.x + spread * 52, y: start.y + abs(spread) * 8))
+                    .transition(.opacity)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Approximate centre of each opponent's avatar in table coordinates.
+    private func seatPoint(_ seat: Int, in size: CGSize) -> CGPoint {
+        switch seat {
+        case 1: CGPoint(x: 46, y: size.height * 0.38)
+        case 2: CGPoint(x: size.width / 2, y: size.height * 0.15)
+        default: CGPoint(x: size.width - 46, y: size.height * 0.38)
+        }
     }
 }

@@ -17,10 +17,26 @@ enum Theme {
         .ignoresSafeArea()
     }
 
-    static func suitColor(_ suit: Suit) -> Color { suit.isRed ? red : ink }
+    static let clubGreen = Color(red: 0.05, green: 0.58, blue: 0.30)
+    static let diamondBlue = Color(red: 0.10, green: 0.42, blue: 0.93)
 
-    static let snappy = Animation.spring(response: 0.32, dampingFraction: 0.78)
-    static let bouncy = Animation.spring(response: 0.45, dampingFraction: 0.62)
+    /// Four-color deck: ♠ black, ♣ green, ♥ red, ♦ blue (on by default; toggle in Settings).
+    static var fourColorDeck: Bool { UserDefaults.standard.object(forKey: "deck.fourColor") as? Bool ?? true }
+
+    static func suitColor(_ suit: Suit) -> Color {
+        guard fourColorDeck else { return suit.isRed ? red : ink }
+        switch suit {
+        case .spades: return ink
+        case .clubs: return clubGreen
+        case .hearts: return red
+        case .diamonds: return diamondBlue
+        }
+    }
+
+    /// Card movement: smooth, no wobble.
+    static let snappy = Animation.smooth(duration: 0.3)
+    /// UI pops (sheets, badges): a gentle spring with a little life.
+    static let bouncy = Animation.spring(response: 0.4, dampingFraction: 0.82)
 }
 
 extension Font {

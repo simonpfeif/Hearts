@@ -18,7 +18,7 @@ struct Preferences {
     @AppStorage("rules.queenBreaksHearts") var queenBreaksHearts = true
     @AppStorage("cpu.tier") var tier = BotTier.casual.rawValue
     @AppStorage("cpu.speed") var cpuSpeed = 1.0
-    @AppStorage("play.autoForced") var autoPlayForced = true
+    @AppStorage("play.autoForced.v2") var autoPlayForced = false
     @AppStorage("haptics") var haptics = true
 
     var rules: RuleSet {
@@ -69,8 +69,8 @@ struct RootView: View {
         let tier = BotTier(rawValue: prefs.tier) ?? .casual
         withAnimation(Theme.bouncy) {
             game = GameController(rules: prefs.rules, tiers: [tier, tier, tier], seed: seed,
-                                  cpuDelay: 0.55 / prefs.cpuSpeed,
-                                  trickPause: 2.0 / prefs.cpuSpeed,
+                                  cpuDelay: 0.4 / prefs.cpuSpeed,
+                                  trickPause: 1.1 / prefs.cpuSpeed,
                                   autoPlayForcedMoves: prefs.autoPlayForced)
         }
     }

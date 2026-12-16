@@ -86,7 +86,8 @@ struct SettingsView: View {
     @AppStorage("rules.moonSubtracts") private var moonSubtracts = false
     @AppStorage("rules.queenBreaksHearts") private var queenBreaksHearts = true
     @AppStorage("cpu.speed") private var cpuSpeed = 1.0
-    @AppStorage("play.autoForced") private var autoPlayForced = true
+    @AppStorage("play.autoForced.v2") private var autoPlayForced = false
+    @AppStorage("deck.fourColor") private var fourColor = true
     @AppStorage("haptics") private var haptics = true
     @Environment(\.dismiss) private var dismiss
 
@@ -111,6 +112,7 @@ struct SettingsView: View {
                         Text("Normal").tag(1.0)
                         Text("Fast").tag(1.8)
                     }
+                    Toggle("Four-color deck", isOn: $fourColor)
                     Toggle("Auto-play forced moves", isOn: $autoPlayForced)
                     Toggle("Haptics", isOn: $haptics)
                 }

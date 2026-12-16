@@ -13,11 +13,13 @@ struct CardView: View {
     var body: some View {
         RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
             .fill(.white)
-            .overlay(alignment: .topLeading) { corner.padding(width * 0.08) }
-            .overlay(alignment: .bottomTrailing) { corner.rotationEffect(.degrees(180)).padding(width * 0.08) }
+            .overlay(alignment: .topLeading) { corner.padding(.leading, width * 0.07).padding(.top, width * 0.06) }
+            .overlay(alignment: .bottomTrailing) {
+                corner.rotationEffect(.degrees(180)).padding(.trailing, width * 0.07).padding(.bottom, width * 0.06)
+            }
             .overlay {
-                SuitIcon(suit: card.suit, size: width * 0.42)
-                    .offset(y: width * 0.06)
+                SuitIcon(suit: card.suit, size: width * 0.36)
+                    .offset(x: width * 0.03, y: width * 0.04)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
@@ -26,7 +28,7 @@ struct CardView: View {
             .overlay {
                 if dimmed {
                     RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
-                        .fill(.black.opacity(0.32))
+                        .fill(.black.opacity(0.22))
                 }
             }
             .frame(width: width, height: height)
@@ -36,12 +38,14 @@ struct CardView: View {
     }
 
     private var corner: some View {
-        VStack(spacing: width * 0.02) {
+        VStack(spacing: width * 0.015) {
             Text(card.rank.label)
-                .font(.rounded(width * 0.27, .bold))
+                .font(.rounded(width * 0.31, .heavy))
                 .foregroundStyle(color)
-            SuitIcon(suit: card.suit, size: width * 0.17)
+                .fixedSize()
+            SuitIcon(suit: card.suit, size: width * 0.21)
         }
+        .frame(width: width * 0.3)
     }
 
     private var accessibilityName: String {
