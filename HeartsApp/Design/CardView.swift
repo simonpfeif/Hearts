@@ -1,0 +1,122 @@
+import SwiftUI
+import HeartsEngine
+
+/// A playing card drawn entirely in SwiftUI (no image assets).
+struct CardView: View {
+    let card: Card
+    var width: CGFloat = 64
+    var dimmed = false
+
+    private var height: CGFloat { width * 1.42 }
+    private var color: Color { Theme.suitColor(card.suit) }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
+            .fill(.white)
+            .overlay(alignment: .topLeading) { corner.padding(width * 0.08) }
+            .overlay(alignment: .bottomTrailing) { corner.rotationEffect(.degrees(180)).padding(width * 0.08) }
+            .overlay {
+                SuitIcon(suit: card.suit, size: width * 0.42)
+                    .offset(y: width * 0.06)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
+                    .strokeBorder(.black.opacity(0.08), lineWidth: 1)
+            }
+            .overlay {
+                if dimmed {
+                    RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
+                        .fill(.black.opacity(0.32))
+                }
+            }
+            .frame(width: width, height: height)
+            .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+            .accessibilityElement()
+            .accessibilityLabel(accessibilityName)
+    }
+
+    private var corner: some View {
+        VStack(spacing: width * 0.02) {
+            Text(card.rank.label)
+                .font(.rounded(width * 0.27, .bold))
+                .foregroundStyle(color)
+            SuitIcon(suit: card.suit, size: width * 0.17)
+        }
+    }
+
+    private var accessibilityName: String {
+        let rank: String = switch card.rank {
+        case .jack: "Jack"
+        case .queen: "Queen"
+        case .king: "King"
+        case .ace: "Ace"
+        default: String(card.rank.rawValue)
+        }
+        let suit: String = switch card.suit {
+        case .clubs: "Clubs"
+        case .diamonds: "Diamonds"
+        case .spades: "Spades"
+        case .hearts: "Hearts"
+        }
+        return "\(rank) of \(suit)"
+    }
+}
+
+/// A crisp vector suit symbol (SF Symbols), clearly distinct for ♣ and ♠.
+struct SuitIcon: View {
+    let suit: Suit
+    var size: CGFloat
+    var color: Color?
+
+    var body: some View {
+        Image(systemName: suit.sfSymbol)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(color ?? Theme.suitColor(suit))
+    }
+}
+
+extension Suit {
+    var sfSymbol: String {
+        switch self {
+        case .clubs: "suit.club.fill"
+        case .diamonds: "suit.diamond.fill"
+        case .spades: "suit.spade.fill"
+        case .hearts: "suit.heart.fill"
+        }
+    }
+}
+
+struct CardBackView: View {
+    var width: CGFloat = 40
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
+            .fill(LinearGradient(colors: [Theme.red, Color(red: 0.75, green: 0.15, blue: 0.45)],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: width * 0.34))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: width * 0.12, style: .continuous)
+                    .strokeBorder(.white.opacity(0.7), lineWidth: max(1.5, width * 0.04))
+                    .padding(width * 0.07)
+            }
+            .frame(width: width, height: width * 1.42)
+            .shadow(color: .black.opacity(0.2), radius: 3, y: 2)
+    }
+}
+
+#Preview {
+    HStack {
+        CardView(card: .queenOfSpades)
+        CardView(card: Card(.ten, .hearts))
+        CardView(card: Card(.ace, .diamonds), dimmed: true)
+        CardBackView(width: 64)
+    }
+    .padding()
+    .background(Theme.tableBackground)
+}

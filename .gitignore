@@ -1,0 +1,32 @@
+# macOS
+.DS_Store
+
+# Xcode per-user state
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+
+# Build output
+.build/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager (generated)
+.swiftpm/
+Packages/*/Package.resolved
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Secrets and local config (App Store Connect keys, env files)
+*.p8
+*.p12
+*.mobileprovision
+.env
+.env.*
