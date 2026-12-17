@@ -2,8 +2,10 @@ import SwiftUI
 import HeartsEngine
 
 struct HomeView: View {
-    var onPlay: () -> Void
-    @AppStorage("cpu.tier") private var tier = BotTier.casual.rawValue
+    let progress: PlayerProgress
+    var canContinue: Bool
+    var onPlay: (GameMode) -> Void
+    var onContinue: () -> Void
     @State private var showSettings = false
     @State private var bounce = false
 
@@ -11,7 +13,7 @@ struct HomeView: View {
         ZStack {
             Theme.tableBackground
 
-            VStack(spacing: 24) {
+            VStack(spacing: 20) {
                 HStack {
                     Spacer()
                     Button { showSettings = true } label: {
@@ -25,30 +27,44 @@ struct HomeView: View {
                 .padding(.horizontal)
 
                 Spacer()
-
                 logo
-
                 Spacer()
 
-                VStack(spacing: 10) {
-                    Text("CPU difficulty")
-                        .font(.rounded(14, .semibold))
-                        .foregroundStyle(.white.opacity(0.8))
-                    Picker("CPU difficulty", selection: $tier) {
-                        ForEach(BotTier.allCases, id: \.rawValue) { t in
-                            Text(t.displayName).tag(t.rawValue)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .padding(.horizontal, 40)
+                LeagueCard(progress: progress)
+                    .padding(.horizontal, 24)
 
-                Button(action: onPlay) {
-                    Label("Play", systemImage: "play.fill")
+                VStack(spacing: 12) {
+                    if canContinue {
+                        Button(action: onContinue) {
+                            Label("Continue", systemImage: "play.fill")
+                        }
+                        .buttonStyle(PillButtonStyle(color: .white, foreground: Theme.red))
+                        Button { onPlay(.ranked) } label: {
+                            Label("New Game", systemImage: "plus")
+                        }
+                        .buttonStyle(PillButtonStyle(color: .white.opacity(0.18)))
+                    } else {
+                        Button { onPlay(.ranked) } label: {
+                            Label("Play", systemImage: "play.fill")
+                        }
+                        .buttonStyle(PillButtonStyle(color: .white, foreground: Theme.red))
+                    }
+
+                    Menu {
+                        Section("Practice · doesn't affect your league") {
+                            ForEach(BotTier.allCases, id: \.rawValue) { tier in
+                                Button(tier.displayName) { onPlay(.practice(tier)) }
+                            }
+                        }
+                    } label: {
+                        Label("Practice", systemImage: "graduationcap.fill")
+                            .font(.rounded(15, .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.vertical, 6)
+                    }
                 }
-                .buttonStyle(PillButtonStyle(color: .white, foreground: Theme.red))
                 .padding(.horizontal, 40)
-                .padding(.bottom, 30)
+                .padding(.bottom, 24)
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }

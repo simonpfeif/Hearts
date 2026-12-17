@@ -15,7 +15,11 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		AA0000000000000000000005 /* HeartsApp */ = {isa = PBXFileSystemSynchronizedRootGroup; path = HeartsApp; sourceTree = "<group>"; };
+		AA0000000000000000000005 /* HeartsApp */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = HeartsApp;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */

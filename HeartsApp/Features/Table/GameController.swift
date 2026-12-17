@@ -26,6 +26,13 @@ final class GameController {
     private(set) var state: GameState
     let players: [PlayerInfo]
     private let bots: [Int: any Bot]
+    private let seed: UInt64
+    private let tiers: [BotTier]
+    /// Ranked games count toward your league; practice games don't.
+    let ranked: Bool
+    /// Called once when a game ends; returns the league/XP update to show.
+    var onGameFinished: ((GameState) -> ProgressUpdate?)?
+    private(set) var progressUpdate: ProgressUpdate?
     private var rng: SeededRNG
 
     // UI state
@@ -61,10 +68,15 @@ final class GameController {
     /// Debug: a bot that plays your seat (for automated screenshots).
     var autopilot: (any Bot)?
     var autopilotPassOnly = false
+    /// Debug: let an autopilot game count toward your league (to test the results screen).
+    var autopilotRecordsProgress = false
 
-    init(rules: RuleSet, tiers: [BotTier], seed: UInt64 = .random(in: 0...UInt64.max),
+    init(rules: RuleSet, tiers: [BotTier], ranked: Bool = false, seed: UInt64 = .random(in: 0...UInt64.max),
          cpuDelay: Double = 0.4, trickPause: Double = 1.1, autoPlayForcedMoves: Bool = false) {
         precondition(tiers.count == 3)
+        self.seed = seed
+        self.tiers = tiers
+        self.ranked = ranked
         state = GameState(rules: rules, seed: seed)
         var rng = SeededRNG(seed: seed ^ 0x5EED)
         self.cpuDelay = cpuDelay
@@ -83,12 +95,7 @@ final class GameController {
         self.rng = rng
         bots = Dictionary(uniqueKeysWithValues: (1...3).map { seat in
             let tier = tiers[seat - 1]
-            let blunder: Double = switch tier {
-            case .rookie: 0
-            case .casual: 0.12
-            case .solid: 0.04
-            }
-            return (seat, tier.makeBot(blunderRate: blunder))
+            return (seat, tier.makeBot())
         })
     }
 
@@ -108,6 +115,18 @@ final class GameController {
     var isMyTurn: Bool { state.turn == Self.you && !isBusy }
     var isPassing: Bool { state.phase == .passing && state.passes[Self.you] == nil && !isBusy }
     var legalCards: Set<Card> { isMyTurn ? Set(state.legalPlays(for: Self.you)) : [] }
+
+    /// Cards to grey out in your hand. On your turn: anything illegal. Off-turn on the first trick:
+    /// everything but the 2♣ if you hold it, otherwise hearts and the Q♠ ("no blood on the first trick").
+    var dimmedCards: Set<Card> {
+        guard state.phase == .playing else { return [] }
+        let hand = Set(myHand)
+        if isMyTurn { return hand.subtracting(legalCards) }
+        guard state.isFirstTrick else { return [] }
+        if hand.contains(.twoOfClubs) { return hand.subtracting([.twoOfClubs]) }
+        let penalty = hand.filter(\.isPenalty)
+        return penalty.count == hand.count ? [] : penalty
+    }
 
     /// You hold the 2♣ and the game is waiting for you to start it.
     var mustLeadTwoOfClubs: Bool {
@@ -147,7 +166,7 @@ final class GameController {
                 "Tap the 2♣ to start"
             } else if isMyTurn {
                 "Your turn"
-            } else if let turn = state.turn, !isBusy || heldTrick == nil {
+            } else if let turn = state.turn, turn != Self.you, !isBusy || heldTrick == nil {
                 "\(players[turn].name) is thinking…"
             } else { "" }
         case .handOver: "Hand over"
@@ -157,7 +176,31 @@ final class GameController {
 
     // MARK: - Lifecycle
 
+    /// Resume a saved game.
+    convenience init(saved: SavedGame, cpuDelay: Double, trickPause: Double, autoPlayForcedMoves: Bool) {
+        self.init(rules: saved.state.rules, tiers: saved.tiers, ranked: saved.ranked ?? false, seed: saved.seed,
+                  cpuDelay: cpuDelay, trickPause: trickPause, autoPlayForcedMoves: autoPlayForcedMoves)
+        state = saved.state
+        rng = saved.rng
+        lastHandResult = state.handHistory.last
+    }
+
+    /// Saves after every change; a finished game is removed so Home offers a fresh one.
+    private func persist() {
+        guard autopilot == nil else { return } // debug runs don't overwrite your real game
+        if state.phase == .gameOver {
+            GameStore.clear()
+        } else {
+            GameStore.save(SavedGame(seed: seed, tiers: tiers, state: state, rng: rng, ranked: ranked))
+        }
+    }
+
     func start() {
+        persist()
+        if state.phase == .handOver || state.phase == .gameOver {
+            showHandSummary = true
+            return
+        }
         submitBotPasses()
         if let autopilot, isPassing {
             selectedPass = Set(autopilot.choosePass(state: state, seat: Self.you, rng: &rng))
@@ -214,6 +257,7 @@ final class GameController {
             handEntryOffset = Self.flightOffset(toward: giver)
             passBanner = "\(players[giver].name) passed you 3 cards"
             _ = try? state.apply(.pass(seat: Self.you, cards: cards))
+            persist()
             try? await Task.sleep(for: .milliseconds(20))
             withAnimation(.smooth(duration: 0.5)) {
                 handOverride = nil
@@ -224,8 +268,10 @@ final class GameController {
             // 3. A moment to look at them before play starts.
             try? await Task.sleep(for: .seconds(1.3))
             handEntryOffset = CGSize(width: 0, height: 160)
-            withAnimation(.easeOut(duration: 0.2)) { passBanner = nil }
-            isBusy = false
+            withAnimation(.easeOut(duration: 0.2)) {
+                passBanner = nil
+                isBusy = false
+            }
             await runCPUs()
         }
     }
@@ -249,6 +295,7 @@ final class GameController {
             recentlyReceived = []
         }
         submitBotPasses()
+        persist()
         Task { await runCPUs() }
     }
 
@@ -279,21 +326,41 @@ final class GameController {
                 await perform(.play(seat: Self.you, card: legal[0]))
                 continue
             }
-            isBusy = true
-            try? await Task.sleep(for: .seconds(cpuDelay))
-            isBusy = false
             guard let bot = bots[turn] else { return }
-            let card = bot.choosePlay(state: state, seat: turn, rng: &rng)
+            isBusy = true
+            // Think in the background while the "thinking" pause runs, so search bots never stall animations.
+            let snapshot = state
+            let botRNG = rng
+            let thinking = Task.detached(priority: .userInitiated) {
+                var r = botRNG
+                let card = bot.choosePlay(state: snapshot, seat: turn, rng: &r)
+                return (card, r)
+            }
+            try? await Task.sleep(for: .seconds(cpuDelay))
+            let (card, nextRNG) = await thinking.value
+            rng = nextRNG
+            isBusy = false
             await perform(.play(seat: turn, card: card))
         }
         if state.phase == .handOver || state.phase == .gameOver {
             showHandSummary = true
+            if autopilot != nil, !autopilotPassOnly, state.phase == .handOver {
+                try? await Task.sleep(for: .seconds(0.8))
+                nextHand()
+                if let autopilot, isPassing {
+                    selectedPass = Set(autopilot.choosePass(state: state, seat: Self.you, rng: &rng))
+                    confirmPass()
+                }
+            }
         }
     }
 
     private func perform(_ action: Action) async {
         isBusy = true
-        defer { isBusy = false }
+        defer {
+            isBusy = false
+            persist()
+        }
 
         var events: [GameEvent] = []
         withAnimation(Theme.snappy) {
@@ -305,6 +372,9 @@ final class GameController {
 
         for event in events {
             switch event {
+            case .cardPlayed(_, .queenOfSpades):
+                flashToast("The Queen of Spades!")
+                Haptics.warning()
             case .cardPlayed(let seat, _):
                 if seat == Self.you { Haptics.tap() }
             case .heartsBroken:
@@ -328,6 +398,7 @@ final class GameController {
                 if result.moonShooter == Self.you { Haptics.success() }
             case .gameOver(let winners):
                 if winners.contains(Self.you) { Haptics.success() }
+                if ranked, autopilot == nil || autopilotRecordsProgress { progressUpdate = onGameFinished?(state) }
             default:
                 break
             }

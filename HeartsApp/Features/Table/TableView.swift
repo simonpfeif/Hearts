@@ -169,6 +169,7 @@ struct TrickView: View {
             if let trick = game.visibleTrick {
                 ForEach(trick.plays, id: \.card) { play in
                     CardView(card: play.card, width: cardWidth)
+                        .modifier(QueenPop(active: play.card == .queenOfSpades))
                         .rotationEffect(.degrees(rotation(for: play.seat)))
                         .matchedGeometryEffect(id: play.card, in: cardSpace)
                         .offset(position(for: play.seat))
@@ -225,14 +226,14 @@ struct HandView: View {
             let spacing = cards.count > 1
                 ? min(width * 0.9, (geo.size.width - 24 - width) / CGFloat(cards.count - 1)) - width
                 : 0
-            let legal = game.legalCards
+            let dimmed = game.dimmedCards
 
             HStack(spacing: spacing) {
                 ForEach(cards, id: \.self) { card in
                     let selected = game.selectedPass.contains(card)
                     let received = game.recentlyReceived.contains(card)
                     CardView(card: card, width: width,
-                             dimmed: game.isMyTurn && !legal.contains(card))
+                             dimmed: dimmed.contains(card))
                         .overlay {
                             if received {
                                 RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
@@ -244,7 +245,8 @@ struct HandView: View {
                         .modifier(StartPulse(active: game.mustLeadTwoOfClubs && card == .twoOfClubs, width: width))
                         .onTapGesture { tap(card) }
                         .transition(.asymmetric(
-                            insertion: .offset(game.handEntryOffset).combined(with: .opacity),
+                            insertion: AnyTransition.offset(game.handEntryOffset).combined(with: .opacity)
+                                .animation(.smooth(duration: 0.4).delay(Double(cards.firstIndex(of: card) ?? 0) * 0.03)),
                             // Played cards glide to the trick via matched geometry; passed cards use PassFlightView.
                             removal: .identity
                         ))
@@ -390,6 +392,25 @@ struct PassFlightView: View {
         case 1: CGPoint(x: 46, y: size.height * 0.38)
         case 2: CGPoint(x: size.width / 2, y: size.height * 0.15)
         default: CGPoint(x: size.width - 46, y: size.height * 0.38)
+        }
+    }
+}
+
+/// The Q♠ lands big with a red glow, then settles: the table should notice the queen.
+struct QueenPop: ViewModifier {
+    let active: Bool
+    @State private var settled = false
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .scaleEffect(settled ? 1 : 1.35)
+                .shadow(color: Theme.red.opacity(settled ? 0.45 : 0.95), radius: settled ? 8 : 22)
+                .onAppear {
+                    withAnimation(.spring(response: 0.5, dampingFraction: 0.5).delay(0.3)) { settled = true }
+                }
+        } else {
+            content
         }
     }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import HeartsEngine
 
@@ -36,9 +37,60 @@ private func benchmark(strong: any Bot, weak: any Bot, games: Int = 200) -> (str
     @Test(arguments: BotTier.allCases)
     func botsOnlyMakeLegalMoves(tier: BotTier) {
         // Simulator force-unwraps every action, so finishing proves legality.
-        for seed in 0..<UInt64(30) {
-            let state = Simulator.playGame(bots: Array(repeating: tier.makeBot(blunderRate: 0.1), count: 4), seed: seed)
+        // Search tiers use a tiny fixed sample count here to keep the test fast.
+        let isSearch = tier >= .expert
+        let bot: any Bot = isSearch ? SearchBot(minSamples: 2, maxSamples: 2, timeBudget: nil) : tier.makeBot(blunderRate: 0.1)
+        for seed in 0..<UInt64(isSearch ? 3 : 30) {
+            let state = Simulator.playGame(bots: Array(repeating: bot, count: 4), seed: seed)
             #expect(state.phase == .gameOver)
         }
+    }
+
+    @Test func determinizerRespectsKnownInformation() throws {
+        var state = GameState(seed: 21)
+        var rng = SeededRNG(seed: 1)
+        for seat in 0..<4 { try state.apply(.pass(seat: seat, cards: Array(state.hands[seat].prefix(3)))) }
+        // Play a few tricks so voids and played cards exist.
+        while state.completedTricks.count < 4 {
+            let seat = state.turn!
+            try state.apply(.play(seat: seat, card: Rollout.choose(state, seat: seat)))
+        }
+        let tracker = CardTracker(state: state, seat: 0)
+        for _ in 0..<50 {
+            let hands = Determinizer.sample(state: state, tracker: tracker, rng: &rng)
+            #expect(hands[0] == state.hands[0])
+            #expect(hands.map(\.count) == state.hands.map(\.count))
+            #expect(Set(hands.flatMap { $0 }).count == hands.flatMap { $0 }.count)
+            for (card, holder) in tracker.knownHeld { #expect(hands[holder].contains(card)) }
+            for seat in 1..<4 {
+                #expect(!hands[seat].contains { tracker.voids[seat].contains($0.suit) })
+            }
+        }
+    }
+}
+
+/// Slow head-to-head benchmarks for the top tiers. Run with:
+/// HEARTS_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter TopTierBenchmarks
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["HEARTS_BENCH"] == "1"))
+struct TopTierBenchmarks {
+    @Test func sharpBeatsSolid() {
+        let r = benchmark(strong: SharpBot(), weak: SolidBot(), games: 300)
+        print("Sharp \(r.strong) vs Solid \(r.weak) points/hand")
+        #expect(r.strong < r.weak)
+    }
+
+    @Test func expertBeatsSharp() {
+        let expert = SearchBot(minSamples: 20, maxSamples: 20, timeBudget: nil)
+        let r = benchmark(strong: expert, weak: SharpBot(), games: 40)
+        print("Expert \(r.strong) vs Sharp \(r.weak) points/hand")
+        #expect(r.strong < r.weak)
+    }
+
+    @Test func masterBeatsExpert() {
+        let master = SearchBot(minSamples: 60, maxSamples: 60, timeBudget: nil)
+        let expert = SearchBot(minSamples: 12, maxSamples: 12, timeBudget: nil)
+        let r = benchmark(strong: master, weak: expert, games: 20)
+        print("Master \(r.strong) vs Expert \(r.weak) points/hand")
+        #expect(r.strong < r.weak)
     }
 }

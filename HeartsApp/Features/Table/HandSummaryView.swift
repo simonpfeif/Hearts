@@ -19,6 +19,10 @@ struct HandSummaryView: View {
                 }
             }
 
+            if isGameOver, let update = game.progressUpdate {
+                ResultsPanel(update: update)
+            }
+
             if isGameOver {
                 Button("Play Again", action: onPlayAgain).buttonStyle(PillButtonStyle())
                 Button("Home", action: onExit)
@@ -78,5 +82,69 @@ struct HandSummaryView: View {
         .padding(.horizontal, 14).padding(.vertical, 8)
         .background(seat == GameController.you ? Theme.red.opacity(0.08) : Color.black.opacity(0.03),
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// League and XP changes after a ranked game.
+struct ResultsPanel: View {
+    let update: ProgressUpdate
+    @State private var appeared = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                stat(placeText, label: "Place")
+                stat(update.lpChange == 0 ? "—" : (update.lpChange > 0 ? "+\(update.lpChange)" : "\(update.lpChange)"),
+                     label: "LP", color: update.lpChange > 0 ? .green : update.lpChange < 0 ? Theme.red : Theme.ink)
+                stat("+\(update.xpGained)", label: "XP", color: .indigo)
+            }
+            ForEach(Array(update.events.enumerated()), id: \.offset) { _, event in
+                eventRow(event)
+                    .scaleEffect(appeared ? 1 : 0.6)
+                    .opacity(appeared ? 1 : 0)
+            }
+        }
+        .onAppear { withAnimation(.spring(response: 0.5, dampingFraction: 0.6).delay(0.3)) { appeared = true } }
+    }
+
+    private var placeText: String { ["1st", "2nd", "3rd", "4th"][update.place - 1] }
+
+    private func stat(_ value: String, label: String, color: Color = Theme.ink) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.rounded(20, .heavy)).foregroundStyle(color)
+            Text(label).font(.rounded(11, .semibold)).foregroundStyle(Theme.ink.opacity(0.55))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @ViewBuilder private func eventRow(_ event: ProgressUpdate.Event) -> some View {
+        switch event {
+        case .promoted(let rank), .seriesWon(let rank):
+            banner(rank: rank, text: "Promoted to \(rank)!", color: rank.league.color)
+        case .demoted(let rank):
+            banner(rank: rank, text: "Dropped to \(rank)", color: .gray)
+        case .seriesStarted:
+            banner(icon: "flag.checkered", text: "Promotion series! Finish top 2 in 2 of 3 games", color: .orange)
+        case .seriesFailed:
+            banner(icon: "arrow.uturn.backward", text: "Series missed. You'll get another shot", color: .gray)
+        case .leveledUp(let level):
+            banner(icon: "star.fill", text: "Level \(level)!", color: .indigo)
+        }
+    }
+
+    private func banner(rank: LeagueRank? = nil, icon: String = "", text: String, color: Color) -> some View {
+        HStack(spacing: 10) {
+            if let rank {
+                LeagueBadge(rank: rank, size: 30)
+            } else {
+                Image(systemName: icon).font(.rounded(16, .bold)).foregroundStyle(color)
+            }
+            Text(text).font(.rounded(15, .bold)).foregroundStyle(Theme.ink)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

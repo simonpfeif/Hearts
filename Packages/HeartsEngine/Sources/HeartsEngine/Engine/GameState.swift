@@ -111,6 +111,15 @@ public struct GameState: Codable, Hashable, Sendable {
         return nonHearts.isEmpty ? hand : nonHearts
     }
 
+    /// A copy of this state with the hands replaced (same sizes): used by search bots to
+    /// try out one possible arrangement of the hidden cards.
+    public func replacingHands(_ newHands: [[Card]]) -> GameState {
+        precondition(newHands.map(\.count) == hands.map(\.count), "hand sizes must match")
+        var copy = self
+        copy.hands = newHands
+        return copy
+    }
+
     // MARK: - Actions
 
     @discardableResult
@@ -227,10 +236,9 @@ public struct GameState: Codable, Hashable, Sendable {
     }
 }
 
-#if DEBUG
 extension GameState {
-    /// Test hook: replace the dealt hands (and reset play) to set up a specific deal.
-    public mutating func debugSetHands(_ newHands: [[Card]], skipPassing: Bool = true) {
+    /// Test hook (internal, visible to @testable tests): replace the dealt hands and reset play.
+    mutating func debugSetHands(_ newHands: [[Card]], skipPassing: Bool = true) {
         hands = newHands.map { $0.sorted() }
         passes = Array(repeating: nil, count: 4)
         received = Array(repeating: [], count: 4)
@@ -240,4 +248,3 @@ extension GameState {
         if skipPassing { beginPlay() } else { phase = .passing; currentTrick = nil }
     }
 }
-#endif

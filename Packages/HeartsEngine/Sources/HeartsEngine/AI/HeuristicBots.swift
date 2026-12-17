@@ -167,9 +167,9 @@ public struct BlunderingBot<Base: Bot>: Bot {
     }
 }
 
-/// The CPU difficulty ladder. Higher tiers are added in Milestone 4.
+/// The CPU difficulty ladder.
 public enum BotTier: Int, CaseIterable, Codable, Sendable, Comparable {
-    case rookie = 1, casual, solid
+    case rookie = 1, casual, solid, sharp, expert, master
 
     public static func < (lhs: BotTier, rhs: BotTier) -> Bool { lhs.rawValue < rhs.rawValue }
 
@@ -178,14 +178,32 @@ public enum BotTier: Int, CaseIterable, Codable, Sendable, Comparable {
         case .rookie: "Rookie"
         case .casual: "Casual"
         case .solid: "Solid"
+        case .sharp: "Sharp"
+        case .expert: "Expert"
+        case .master: "Master"
         }
     }
 
-    public func makeBot(blunderRate: Double = 0) -> any Bot {
+    /// Default chance of a random move, which softens each tier slightly.
+    public var defaultBlunderRate: Double {
         switch self {
+        case .rookie: 0
+        case .casual: 0.12
+        case .solid: 0.04
+        case .sharp: 0.02
+        case .expert, .master: 0
+        }
+    }
+
+    public func makeBot(blunderRate: Double? = nil) -> any Bot {
+        let blunder = blunderRate ?? defaultBlunderRate
+        return switch self {
         case .rookie: RookieBot()
-        case .casual: BlunderingBot(CasualBot(), blunderRate: blunderRate)
-        case .solid: BlunderingBot(SolidBot(), blunderRate: blunderRate)
+        case .casual: BlunderingBot(CasualBot(), blunderRate: blunder)
+        case .solid: BlunderingBot(SolidBot(), blunderRate: blunder)
+        case .sharp: BlunderingBot(SharpBot(), blunderRate: blunder)
+        case .expert: BlunderingBot(SearchBot(minSamples: 12, maxSamples: 120, timeBudget: .milliseconds(150)), blunderRate: blunder)
+        case .master: BlunderingBot(SearchBot(minSamples: 30, maxSamples: 400, timeBudget: .milliseconds(350)), blunderRate: blunder)
         }
     }
 }
