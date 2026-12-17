@@ -11,7 +11,7 @@ struct MomentView: View {
             switch moment.kind {
             case let .queen(seat, breaksHearts):
                 QueenMoment(subtitle: subtitle(for: seat, verb: "played her")
-                            + (breaksHearts ? " · hearts are broken" : ""))
+                            + (breaksHearts ? " · hearts can be led now" : ""))
             case let .heartsBroken(seat):
                 HeartsBrokenMoment(subtitle: subtitle(for: seat, verb: "played the first heart"))
             }

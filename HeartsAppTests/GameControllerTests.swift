@@ -388,6 +388,47 @@ struct GameControllerTests {
         #expect(game.shakes == shakes) // only the queen shakes the table
     }
 
+    /// Reported: with "Q♠ breaks hearts", the queen often comes first and the first heart got no moment.
+    @Test func firstHeartGetsItsMomentEvenAfterTheQueenBrokeHearts() async {
+        let game = onlyPenaltyCards()
+        game.start()
+        await game.settle()
+        game.play(.queenOfSpades)
+        await game.settle()
+        #expect(game.lastMoment == .queen(playedBy: 0, breaksHearts: true))
+        #expect(game.state.heartsBroken)
+        // Play on until someone plays the first heart (you hold nothing else, so it's soon).
+        while game.state.phase == .playing, !game.state.playedCards.contains(where: { $0.suit == .hearts }) {
+            guard game.isMyTurn, let card = game.legalCards.min() else { await game.settle(); continue }
+            game.play(card)
+            await game.settle()
+        }
+        guard case .heartsBroken = game.lastMoment else {
+            Issue.record("expected the first heart's moment, got \(String(describing: game.lastMoment))")
+            return
+        }
+    }
+
+    @Test func onlyTheFirstHeartGetsAMoment() async {
+        let game = onlyPenaltyCards()
+        game.start()
+        await game.settle()
+        game.play(Card(.two, .hearts))
+        await game.settle()
+        #expect(game.lastMoment == .heartsBroken(by: 0))
+        // Later hearts: no new moment, so a queen-free run leaves the last moment unchanged.
+        var hearts = 1
+        while game.state.phase == .playing, hearts < 4 {
+            guard game.isMyTurn, let card = game.legalCards.filter({ $0 != .queenOfSpades }).min() else { await game.settle(); continue }
+            game.play(card)
+            await game.settle()
+            hearts += 1
+        }
+        if !game.state.playedCards.contains(.queenOfSpades) {
+            #expect(game.lastMoment == .heartsBroken(by: 0))
+        }
+    }
+
     @Test func ordinaryCardsHaveNoMoment() async {
         let game = makeGame(seed: youHoldTwoOfClubs)
         game.start()

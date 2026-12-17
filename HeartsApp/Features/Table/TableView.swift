@@ -61,7 +61,7 @@ struct TableView: View {
             }
 
             if let toast = game.toast {
-                Text(toast)
+                Text(suitColored(toast))
                     .font(.rounded(16, .bold))
                     .foregroundStyle(Theme.ink)
                     .padding(.horizontal, 18).padding(.vertical, 10)
@@ -266,7 +266,6 @@ struct HandView: View {
         let entryOffset = game.handEntryOffset
         let isMyTurn = game.isMyTurn
         let legal = game.legalCards
-        let passing = game.isPassing
 
         GeometryReader { geo in
             let width = min(70, geo.size.width / 5.2)
@@ -283,11 +282,11 @@ struct HandView: View {
                                     .strokeBorder(Theme.gold, lineWidth: 3)
                             }
                         }
-                        // The glow is drawn on the card itself, before any lift, so it moves with it.
+                        // The outline is drawn on the card itself, so it moves with it when selected. Hinted cards
+                        // keep their place in the fan (no lift, no reordering) so every card stays visible.
                         .modifier(HintGlow(active: hinted.contains(card), width: width))
                         .matchedGeometryEffect(id: card, in: cardSpace)
-                        .offset(y: Self.lift(card, selected: selectedPass, hinted: hinted, passing: passing))
-                        .zIndex(hinted.contains(card) ? 1 : 0)
+                        .offset(y: Self.lift(card, selected: selectedPass))
                         .modifier(StartPulse(active: pulseTwo && card == .twoOfClubs, width: width))
                         .onTapGesture { tap(card) }
                         .accessibilityElement(children: .combine)
@@ -312,12 +311,10 @@ struct HandView: View {
         .frame(height: 120)
     }
 
-    /// How far a card rises. While passing only selected cards rise, so what's raised always matches
-    /// the "Pass n/3" count; a hint just glows. While playing, a hinted card rises a little.
-    static func lift(_ card: Card, selected: Set<Card>, hinted: Set<Card>, passing: Bool) -> CGFloat {
-        if selected.contains(card) { return -26 }
-        if hinted.contains(card) && !passing { return -18 }
-        return 0
+    /// How far a card rises. Only cards selected to pass rise, so what's raised always matches the
+    /// "Pass n/3" count; a hint never moves a card, it only outlines it.
+    static func lift(_ card: Card, selected: Set<Card>) -> CGFloat {
+        selected.contains(card) ? -26 : 0
     }
 
     private func tap(_ card: Card) {
@@ -497,12 +494,12 @@ struct HintBubble: View {
                 .foregroundStyle(Theme.gold)
                 .font(.rounded(16, .bold))
             VStack(alignment: .leading, spacing: 6) {
-                Text(hint.reason)
+                Text(suitColored(hint.reason))
                     .font(.rounded(15, .semibold))
                 ForEach(hint.details, id: \.self) { point in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("•")
-                        Text(point)
+                        Text(suitColored(point))
                     }
                     .font(.rounded(14, .medium))
                     .foregroundStyle(Theme.ink.opacity(0.85))
@@ -521,7 +518,8 @@ struct HintBubble: View {
     }
 }
 
-/// The coach's suggested card(s): lifted with a gold glow.
+/// The coach's suggested card(s): a gold outline on the card only. No outer glow, which would spill
+/// onto the neighboring cards in the fan.
 struct HintGlow: ViewModifier {
     let active: Bool
     let width: CGFloat
@@ -531,9 +529,8 @@ struct HintGlow: ViewModifier {
             .overlay {
                 if active {
                     RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
-                        .strokeBorder(Theme.gold, lineWidth: 3)
+                        .strokeBorder(Theme.gold, lineWidth: 3.5)
                 }
             }
-            .shadow(color: active ? Theme.gold.opacity(0.8) : .clear, radius: 10)
     }
 }

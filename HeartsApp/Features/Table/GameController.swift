@@ -534,11 +534,11 @@ final class GameController {
             switch event {
             case .cardPlayed(let seat, .queenOfSpades):
                 await show(.queen(playedBy: seat, breaksHearts: breaksHearts))
-            case .cardPlayed(let seat, _):
+            case .cardPlayed(let seat, let card):
                 if seat == Self.you { Haptics.tap() }
-            case .heartsBroken:
-                // The Q♠ moment already says so when the queen is what broke them.
-                if case let .play(seat, card) = action, card != .queenOfSpades {
+                // The first heart of the hand gets its moment, even when the Q♠ already broke hearts
+                // (under that rule the queen often comes first, and the first heart would pass unseen).
+                if card.suit == .hearts, state.playedCards.filter({ $0.suit == .hearts }).count == 1 {
                     await show(.heartsBroken(by: seat))
                 }
             case let .trickWon(seat, _, points):

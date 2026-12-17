@@ -91,16 +91,15 @@ struct ViewRenderingTests {
         render(HandSummaryView(game: game, result: game.lastHandResult!, onExit: {}, onPlayAgain: {}))
     }
 
-    @Test func onlySelectedCardsRiseWhilePassing() {
+    @Test func onlySelectedCardsRiseAndHintsNeverMoveCards() {
         let five = Card(.five, .clubs), ten = Card(.ten, .clubs), king = Card(.king, .spades)
-        let selected: Set<Card> = [five, ten], hinted: Set<Card> = [ten, king]
-        // Passing: selection decides; a hint alone doesn't lift (so the count matches what you see).
-        #expect(HandView.lift(five, selected: selected, hinted: hinted, passing: true) == -26)
-        #expect(HandView.lift(ten, selected: selected, hinted: hinted, passing: true) == -26)
-        #expect(HandView.lift(king, selected: selected, hinted: hinted, passing: true) == 0)
-        // Playing: the hinted card rises a little.
-        #expect(HandView.lift(king, selected: [], hinted: hinted, passing: false) == -18)
-        #expect(HandView.lift(five, selected: [], hinted: hinted, passing: false) == 0)
+        let selected: Set<Card> = [five, ten]
+        // Only selection lifts a card, so what's raised always matches the "Pass n/3" count.
+        #expect(HandView.lift(five, selected: selected) == -26)
+        #expect(HandView.lift(ten, selected: selected) == -26)
+        #expect(HandView.lift(king, selected: selected) == 0)
+        // A hinted card is only outlined: it stays in place in the fan, so no other card is covered.
+        #expect(HandView.lift(king, selected: []) == 0)
     }
 
     @Test func bigMoments() async {

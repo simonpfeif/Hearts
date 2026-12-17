@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Hearts
 @testable import HeartsEngine
@@ -257,6 +258,36 @@ struct EnvironmentTests {
         defaults.set(false, forKey: "deck.fourColor")
         #expect(Theme.suitColor(.clubs) == Theme.ink)
         #expect(Theme.suitColor(.diamonds) == Theme.red)
+    }
+
+    /// Colors of each run of colored text, e.g. ["10♣": clubs color].
+    private func coloredRuns(_ text: String) -> [(String, Color)] {
+        let attributed = suitColored(text)
+        return attributed.runs.compactMap { run in
+            run.foregroundColor.map { (String(attributed[run.range].characters), $0) }
+        }
+    }
+
+    @Test func cardsInCoachTextMatchTheirSuitColors() {
+        let defaults = AppEnvironment.defaults
+        let saved = defaults.object(forKey: "deck.fourColor")
+        defer { defaults.set(saved, forKey: "deck.fourColor") }
+        defaults.set(true, forKey: "deck.fourColor")
+
+        let text = "Pass the 10♣, Q♠ and A♥. Short-suits you in ♦."
+        let runs = coloredRuns(text)
+        #expect(runs.map(\.0) == ["10♣", "Q♠", "A♥", "♦"])
+        #expect(runs.map(\.1) == [Theme.clubGreen, Theme.ink, Theme.red, Theme.diamondBlue])
+        // The words around them are untouched.
+        #expect(String(suitColored(text).characters) == text)
+
+        defaults.set(false, forKey: "deck.fourColor")
+        #expect(coloredRuns("10♣ and 4♦").map(\.1) == [Theme.ink, Theme.red])
+    }
+
+    @Test func plainWordsAreNotMistakenForCards() {
+        #expect(coloredRuns("A high card, Queen and Jack, 10 points").isEmpty)
+        #expect(String(suitColored("").characters).isEmpty)
     }
 
     @Test func pointLabelsUseSingular() {

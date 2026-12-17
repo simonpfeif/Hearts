@@ -5,6 +5,8 @@ enum Theme {
     static let red = Color(red: 1.0, green: 0.23, blue: 0.36)
     static let ink = Color(red: 0.11, green: 0.12, blue: 0.23)
     static let gold = Color(red: 1.0, green: 0.78, blue: 0.25)
+    /// Amber-yellow readable as text on the white summary panel (score deltas).
+    static let scoreYellow = Color(red: 0.93, green: 0.64, blue: 0.0)
 
     static let tableTop = Color(red: 0.13, green: 0.55, blue: 0.45)
     static let tableBottom = Color(red: 0.05, green: 0.30, blue: 0.33)
@@ -67,4 +69,47 @@ struct PillButtonStyle: ButtonStyle {
 /// "1 pt", "5 pts".
 func points(_ value: Int) -> String {
     abs(value) == 1 ? "\(value) pt" : "\(value) pts"
+}
+
+/// Text with every card ("10♣", "Q♠") and suit symbol ("♣") drawn in that suit's color,
+/// matching the cards in your hand (four-color deck or not). Everything else keeps the
+/// surrounding color.
+func suitColored(_ text: String) -> AttributedString {
+    var result = AttributedString()
+    var plain = ""
+    var index = text.startIndex
+    func flushPlain() {
+        if !plain.isEmpty { result += AttributedString(plain); plain = "" }
+    }
+    while index < text.endIndex {
+        // A card token: rank (10, 2–9, J, Q, K, A) directly followed by a suit symbol.
+        let rest = text[index...]
+        var rankLength = 0
+        if rest.hasPrefix("10") {
+            rankLength = 2
+        } else if let first = rest.first, "23456789JQKA".contains(first) {
+            rankLength = 1
+        }
+        let symbolIndex = text.index(index, offsetBy: rankLength, limitedBy: text.endIndex) ?? text.endIndex
+        let startsWord = index == text.startIndex || !(text[text.index(before: index)].isLetter || text[text.index(before: index)].isNumber)
+        if symbolIndex < text.endIndex, let suit = Suit(symbol: text[symbolIndex]), rankLength == 0 || startsWord {
+            flushPlain()
+            var token = AttributedString(String(text[index...symbolIndex]))
+            token.foregroundColor = Theme.suitColor(suit)
+            result += token
+            index = text.index(after: symbolIndex)
+        } else {
+            plain.append(text[index])
+            index = text.index(after: index)
+        }
+    }
+    flushPlain()
+    return result
+}
+
+extension Suit {
+    init?(symbol: Character) {
+        guard let suit = Suit.allCases.first(where: { $0.symbol == String(symbol) }) else { return nil }
+        self = suit
+    }
 }

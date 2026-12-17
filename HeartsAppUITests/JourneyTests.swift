@@ -183,6 +183,45 @@ final class JourneyTests: XCTestCase {
         XCTAssertEqual(card("9-spades").frame.minY, baseline, accuracy: 1)
     }
 
+    /// A hint only outlines the suggested card: no card moves, so the whole hand stays visible.
+    func testHintDuringPlayLeavesEveryCardInPlace() {
+        launch()
+        startGameAndPass()
+        expectation(for: NSPredicate(format: "label == 'Tap the 2♣ to start'"), evaluatedWith: element("table.status"))
+        waitForExpectations(timeout: 10)
+
+        let hand = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'hand.'"))
+        // Wait for received cards to finish settling into the hand.
+        var before: [String: CGRect] = [:]
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            usleep(300_000)
+            let snapshot = Dictionary(uniqueKeysWithValues: (0..<hand.count).map {
+                let c = hand.element(boundBy: $0); return (c.identifier, c.frame)
+            })
+            if snapshot == before { break }
+            before = snapshot
+        } while Date() < deadline
+        XCTAssertEqual(before.count, 13)
+
+        let hint = waitFor(element("table.hint"))
+        expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: hint)
+        waitForExpectations(timeout: 5)
+        hint.tap()
+        waitFor(element("table.hintBubble"), timeout: 15)
+        let hinted = hand.matching(NSPredicate(format: "value CONTAINS 'hinted'"))
+        XCTAssertGreaterThan(hinted.count, 0, "the hint should mark a card")
+        usleep(500_000) // let any (unwanted) lift animation finish
+        for (id, frame) in before {
+            let now = element(id).frame
+            XCTAssertEqual(now.minX, frame.minX, accuracy: 1, "\(id) moved sideways")
+            // The 2♣ bobs on its own to prompt "Tap the 2♣ to start"; that's not the hint.
+            if id != "hand.2-clubs" {
+                XCTAssertEqual(now.minY, frame.minY, accuracy: 1, "\(id) moved up or down")
+            }
+        }
+    }
+
     func testSettingsArePersisted() {
         launch()
         waitFor(element("home.settings")).tap()
