@@ -63,3 +63,8 @@ struct PillButtonStyle: ButtonStyle {
             .animation(Theme.snappy, value: configuration.isPressed)
     }
 }
+
+/// "1 pt", "5 pts".
+func points(_ value: Int) -> String {
+    abs(value) == 1 ? "\(value) pt" : "\(value) pts"
+}

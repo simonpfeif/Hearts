@@ -47,6 +47,24 @@ final class GameController {
     private(set) var lastHandResult: HandResult?
     private(set) var toast: String?
 
+    /// A big moment shown full-screen: the Q♠ landing, or hearts breaking.
+    struct Moment: Identifiable, Equatable {
+        enum Kind: Equatable {
+            case queen(playedBy: Int, breaksHearts: Bool)
+            case heartsBroken(by: Int)
+        }
+        let id = UUID()
+        let kind: Kind
+    }
+    /// The moment on screen right now.
+    private(set) var moment: Moment?
+    /// The most recent moment (kept after it fades; for tests).
+    private(set) var lastMoment: Moment.Kind?
+    /// Bumps to shake the table.
+    private(set) var shakes = 0
+    /// How long the game holds for a moment, in seconds (scaled by `timeScale`).
+    static let momentDuration = 1.5
+
     // Pass animation
     /// While set, the hand shows these cards instead of the engine's hand (mid-pass).
     private(set) var handOverride: [Card]?
@@ -173,6 +191,12 @@ final class GameController {
         isMyTurn && state.isFirstTrick && state.currentTrick?.plays.isEmpty == true
     }
 
+    /// Whose turn it is, for VoiceOver (the screen shows it with the glowing seat instead).
+    var turnAnnouncement: String {
+        guard state.phase == .playing, heldTrick == nil, let turn = state.turn else { return statusText }
+        return turn == Self.you ? "Your turn" : "\(players[turn].name) is playing"
+    }
+
     /// A finished trick is on display and can be tapped away.
     var isHoldingTrick: Bool { heldTrick != nil && sweepTarget == nil }
 
@@ -204,11 +228,11 @@ final class GameController {
                     : "\(players[winner].name) takes the trick · tap to continue"
             } else if mustLeadTwoOfClubs {
                 "Tap the 2♣ to start"
-            } else if isMyTurn {
-                "Your turn"
-            } else if let turn = state.turn, turn != Self.you, !isBusy || heldTrick == nil {
-                "\(players[turn].name) is thinking…"
-            } else { "" }
+            } else {
+                // Whose turn it is shows on the table (the glowing seat, playable cards);
+                // a flashing "Kai is thinking…" line was too quick to read.
+                ""
+            }
         case .handOver: "Hand over"
         case .gameOver: "Game over"
         }
@@ -387,11 +411,15 @@ final class GameController {
                     ? Coach.passHint(state: snapshot, seat: me, rng: &r)
                     : Coach.playHint(state: snapshot, seat: me, names: names, rng: &r)
             }.value
-            isFetchingHint = false
             // Ignore a stale answer if the game moved on meanwhile.
-            guard snapshot == state, coachEnabled else { return }
-            withAnimation(Theme.bouncy) { hint = result }
-            Haptics.select()
+            let fresh = snapshot == state && coachEnabled
+            // One update for both changes: withAnimation flushes pending updates first, and a separate
+            // `isFetchingHint = false` just before it left some views drawing the hint as missing.
+            withAnimation(Theme.bouncy) {
+                isFetchingHint = false
+                if fresh { hint = result }
+            }
+            if fresh { Haptics.select() }
         }
     }
 
@@ -414,8 +442,8 @@ final class GameController {
 
     func nextHand() {
         guard state.phase == .handOver else { return }
-        showHandSummary = false
         withAnimation(Theme.bouncy) {
+            showHandSummary = false
             try? state.startNextHand()
             recentlyReceived = []
         }
@@ -481,7 +509,6 @@ final class GameController {
     }
 
     private func perform(_ action: Action) async {
-        isBusy = true
         defer {
             isBusy = false
             persist()
@@ -491,7 +518,10 @@ final class GameController {
             handStart = state
         }
         var events: [GameEvent] = []
+        // Every change in one update: withAnimation flushes earlier pending changes first, which can
+        // leave views that redraw in that flush missing the changes made inside it.
         withAnimation(Theme.snappy) {
+            isBusy = true
             hint = nil
             events = (try? state.apply(action)) ?? []
             if case .play(Self.you, _) = action { recentlyReceived = [] }
@@ -499,15 +529,18 @@ final class GameController {
             for case let .trickWon(_, trick, _) in events { heldTrick = trick }
         }
 
+        let breaksHearts = events.contains(.heartsBroken)
         for event in events {
             switch event {
-            case .cardPlayed(_, .queenOfSpades):
-                flashToast("The Queen of Spades!")
-                Haptics.warning()
+            case .cardPlayed(let seat, .queenOfSpades):
+                await show(.queen(playedBy: seat, breaksHearts: breaksHearts))
             case .cardPlayed(let seat, _):
                 if seat == Self.you { Haptics.tap() }
             case .heartsBroken:
-                flashToast("Hearts broken! 💔")
+                // The Q♠ moment already says so when the queen is what broke them.
+                if case let .play(seat, card) = action, card != .queenOfSpades {
+                    await show(.heartsBroken(by: seat))
+                }
             case let .trickWon(seat, _, points):
                 let hold = Task { await pause(trickPause) }
                 holdTask = hold
@@ -531,6 +564,21 @@ final class GameController {
             default:
                 break
             }
+        }
+    }
+
+    /// Shows a big moment and holds the game while it plays, so it isn't lost under the next card.
+    private func show(_ kind: Moment.Kind) async {
+        let next = Moment(kind: kind)
+        lastMoment = kind
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
+            moment = next
+            if case .queen = kind { shakes += 1 }
+        }
+        if case .queen = kind { Haptics.thud(); Haptics.warning() } else { Haptics.thud() }
+        await pause(Self.momentDuration)
+        if moment?.id == next.id {
+            withAnimation(.easeOut(duration: 0.3)) { moment = nil }
         }
     }
 

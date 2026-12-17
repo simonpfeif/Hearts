@@ -259,6 +259,12 @@ struct EnvironmentTests {
         #expect(Theme.suitColor(.diamonds) == Theme.red)
     }
 
+    @Test func pointLabelsUseSingular() {
+        #expect(points(1) == "1 pt")
+        #expect(points(0) == "0 pts")
+        #expect(points(26) == "26 pts")
+    }
+
     @Test func cardTestIDsAreUnique() {
         #expect(Set(Card.fullDeck.map(\.testID)).count == 52)
         #expect(Card.queenOfSpades.testID == "Q-spades")

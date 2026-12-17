@@ -321,20 +321,81 @@ struct GameControllerTests {
 
     // MARK: - Status text
 
-    @Test func statusNamesTheCPUWhoIsThinking() {
+    @Test func noFlashingStatusWhileCPUsPlay() {
         let mine = cards("Qs 2h 3h 4h 3c 4c 5c 2d 3d 4d 2s 3s 4s")
         let game = makeGame()
         game.setStateForTesting(position(deal(you: mine, twoOfClubsSeat: 1)))
-        #expect(game.statusText == "\(game.players[1].name) is thinking…")
+        #expect(game.statusText == "")
+        // VoiceOver still hears whose turn it is.
+        #expect(game.turnAnnouncement == "\(game.players[1].name) is playing")
     }
 
-    @Test func statusSaysYourTurn() async {
+    @Test func noYourTurnTextButVoiceOverHearsIt() async {
         let mine = cards("3c 4c 2d 3d 4d 5d 6d 7d 8d 9d 10d Jd Qd")
         let game = makeGame()
         game.setStateForTesting(position(deal(you: mine, twoOfClubsSeat: 1)))
         game.start()
         await game.settle()
-        #expect(game.statusText == "Your turn")
+        #expect(game.isMyTurn)
+        #expect(game.statusText == "")
+        #expect(game.turnAnnouncement == "Your turn")
+    }
+
+    // MARK: - Big moments
+
+    /// You hold only penalty cards, so even on the first trick you may play the Q♠ or a heart.
+    private func onlyPenaltyCards() -> GameController {
+        let mine = cards("Qs 2h 3h 4h 5h 6h 7h 8h 9h 10h Jh Qh Kh")
+        let game = makeGame()
+        game.setStateForTesting(position(deal(you: mine, twoOfClubsSeat: 1)))
+        return game
+    }
+
+    @Test func queenOfSpadesGetsItsMoment() async {
+        let game = onlyPenaltyCards()
+        game.start()
+        await game.settle()
+        let shakes = game.shakes
+        game.play(.queenOfSpades)
+        await game.settle()
+        // Standard rules: the Q♠ also breaks hearts, which the queen's moment mentions.
+        #expect(game.lastMoment == .queen(playedBy: 0, breaksHearts: true))
+        #expect(game.shakes == shakes + 1)
+        #expect(game.moment == nil) // it fades once the hold is over
+    }
+
+    @Test func queenThatDoesNotBreakHearts() async {
+        var rules = RuleSet.standard
+        rules.queenBreaksHearts = false
+        let mine = cards("Qs 2h 3h 4h 5h 6h 7h 8h 9h 10h Jh Qh Kh")
+        let game = makeGame(rules: rules)
+        game.setStateForTesting(position(deal(you: mine, twoOfClubsSeat: 1), rules: rules))
+        game.start()
+        await game.settle()
+        game.play(.queenOfSpades)
+        await game.settle()
+        #expect(game.lastMoment == .queen(playedBy: 0, breaksHearts: false))
+    }
+
+    @Test func firstHeartGetsItsMoment() async {
+        let game = onlyPenaltyCards()
+        game.start()
+        await game.settle()
+        let shakes = game.shakes
+        game.play(Card(.two, .hearts))
+        await game.settle()
+        #expect(game.lastMoment == .heartsBroken(by: 0))
+        #expect(game.shakes == shakes) // only the queen shakes the table
+    }
+
+    @Test func ordinaryCardsHaveNoMoment() async {
+        let game = makeGame(seed: youHoldTwoOfClubs)
+        game.start()
+        await game.settle()
+        await game.passThree()
+        game.play(.twoOfClubs)
+        await game.settle()
+        #expect(game.lastMoment == nil)
     }
 
     @Test func flightOffsetsPointTowardEachSeat() {

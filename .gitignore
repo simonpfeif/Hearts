@@ -30,3 +30,5 @@ Packages/*/Package.resolved
 *.mobileprovision
 .env
 .env.*
+
+debug/

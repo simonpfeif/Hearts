@@ -1,7 +1,38 @@
 /// A suggestion from the coach: which card(s) and why.
 public struct Hint: Hashable, Sendable {
     public let cards: [Card]
+    /// The main point, one or two short sentences.
     public let reason: String
+    /// Supporting points, shown as bullets under the reason.
+    public let details: [String]
+
+    public init(cards: [Card], reason: String, details: [String] = []) {
+        self.cards = cards
+        self.reason = reason
+        self.details = details
+    }
+}
+
+extension Suit {
+    /// Plural name for prose: "clubs", "diamonds"…
+    var name: String {
+        switch self {
+        case .clubs: "clubs"
+        case .diamonds: "diamonds"
+        case .spades: "spades"
+        case .hearts: "hearts"
+        }
+    }
+
+    /// Singular name: "club", "diamond"…
+    var singular: String { String(name.dropLast()) }
+}
+
+/// "A", "A and B", "A, B and C".
+func listed(_ cards: [Card]) -> String {
+    let names = cards.map(\.description)
+    guard names.count > 1 else { return names.first ?? "" }
+    return names.dropLast().joined(separator: ", ") + " and " + names.last!
 }
 
 /// A moment in a finished hand where another card would have saved points.
@@ -41,22 +72,23 @@ public enum Coach {
         }!
         let group = equivalents(of: pick.card, among: options, state: state)
 
-        var reason = reasonFor(pick, principles: principles)
+        let reason = reasonFor(pick, principles: principles)
+        var details: [String] = []
         if group.count > 1 {
-            let others = group.filter { $0 != pick.card }.map(\.description).joined(separator: " or ")
-            reason += " The \(others) would do exactly the same."
+            let others = group.filter { $0 != pick.card }
+            details.append("The \(listed(others)) \(others.count == 1 ? "works" : "work") exactly the same.")
         }
         let best = analysis.best
         if !group.contains(best.card), Principles.strongest(for: best.card, in: principles) != nil {
-            reason += " (Close call: the \(best.card) is about as good.)"
+            details.append("Close call: the \(best.card) is about as good.")
         }
         // A clearly stronger idea the search measured as worse here: name it, so the hint doesn't hide it.
         let pickPriority = Principles.strongest(for: pick.card, in: principles)?.priority ?? 0
         if let other = principles.filter({ $0.priority > pickPriority && $0.cards.isDisjoint(with: group) })
             .max(by: { $0.priority < $1.priority }), let plan = other.kind.plan {
-            reason += " \(plan.prefix(1).uppercased() + plan.dropFirst()) is the other good plan, but it does slightly worse when the coach plays this hand out."
+            details.append("Also reasonable: \(plan). It came out slightly worse when the coach played this hand out.")
         }
-        return Hint(cards: [pick.card] + group.filter { $0 != pick.card }, reason: reason)
+        return Hint(cards: [pick.card] + group.filter { $0 != pick.card }, reason: reason, details: details)
     }
 
     /// The reason for a hinted card: its principle, unless what the search measured contradicts it.
@@ -71,9 +103,9 @@ public enum Coach {
         let rounded = Int(pick.expectedPoints.rounded())
         let points = rounded == 1 ? "1 point" : "\(rounded) points"
         if pick.winsTrick > 0.6 {
-            return "The \(pick.card) works out best when the coach plays the hand out many ways. It usually wins this trick, but it's a cheap one to take: about \(points) for you this hand."
+            return "Play the \(pick.card). It usually wins this trick, but this is a cheap trick to take. It came out best when the coach played this hand out many ways (about \(points) for you)."
         }
-        return "The \(pick.card) works out best when the coach plays the hand out many ways: about \(points) for you this hand."
+        return "Play the \(pick.card). It came out best when the coach played this hand out many ways (about \(points) for you)."
     }
 
     /// Cards that play exactly alike: same suit, with nothing still in play between them
@@ -98,20 +130,42 @@ public enum Coach {
         guard state.phase == .passing else { return nil }
         let picks = SolidBot().choosePass(state: state, seat: seat, rng: &rng)
         let hand = state.hands[seat]
-        let reasons = picks.sorted().reversed().map { "\($0) \(passReason($0, hand: hand, picks: picks))" }
-        return Hint(cards: picks, reason: "Pass " + reasons.joined(separator: "; ") + ".")
+        let ordered = picks.sorted { $0.suit != $1.suit ? $0.suit > $1.suit : $0.rank > $1.rank }
+        return Hint(cards: picks, reason: "Pass the \(listed(ordered)).", details: passReasons(ordered, hand: hand))
     }
 
-    static func passReason(_ card: Card, hand: [Card], picks: [Card]) -> String {
+    /// One bullet per idea: the Q♠ and high spades on their own, cards that empty a suit together.
+    static func passReasons(_ picks: [Card], hand: [Card]) -> [String] {
+        var bullets: [String] = []
+        var rest = picks
         let lowSpades = hand.filter { $0.suit == .spades && $0.rank < .queen }.count
-        if card == .queenOfSpades { return "is risky with only \(lowSpades) low spade\(lowSpades == 1 ? "" : "s") to protect it" }
-        if card.suit == .spades && card.rank > .queen { return "can get stuck catching the Q♠" }
-        let suitLeft = hand.filter { $0.suit == card.suit && !picks.contains($0) }
-        if suitLeft.isEmpty && card.suit != .hearts {
-            return "empties your \(card.suit.symbol) so you can dump points when they're led"
+
+        if rest.contains(.queenOfSpades) {
+            let cover = lowSpades == 0 ? "no low spades" : lowSpades == 1 ? "only 1 low spade" : "only \(lowSpades) low spades"
+            bullets.append("Q♠: with \(cover) to protect it, you could be forced to take it.")
+            rest.removeAll { $0 == .queenOfSpades }
         }
-        if card.suit == .hearts { return "would win tricks full of points" }
-        return "is a high card that wins tricks you'd rather lose"
+        let bigSpades = rest.filter { $0.suit == .spades && $0.rank > .queen }
+        if !bigSpades.isEmpty {
+            let plural = bigSpades.count > 1
+            bullets.append("\(listed(bigSpades)): \(plural ? "high spades like these" : "a high spade like this") can get stuck winning the Q♠.")
+            rest.removeAll { bigSpades.contains($0) }
+        }
+        for suit in [Suit.clubs, .diamonds, .spades, .hearts] {
+            let cards = rest.filter { $0.suit == suit }
+            guard !cards.isEmpty else { continue }
+            let keeping = hand.filter { $0.suit == suit && !picks.contains($0) }
+            if keeping.isEmpty && suit != .hearts {
+                bullets.append("\(listed(cards)): short-suits you in \(suit.name), so you can play any card when \(suit.name) are led.")
+            } else if suit == .hearts {
+                bullets.append("\(listed(cards)): high hearts win tricks that are full of points.")
+            } else if cards.allSatisfy({ $0.rank >= .ten }) {
+                bullets.append("\(listed(cards)): high cards win tricks you'd rather lose.")
+            } else {
+                bullets.append("\(listed(cards)): gets you closer to running out of \(suit.name).")
+            }
+        }
+        return bullets
     }
 
     // MARK: Explanations
@@ -122,7 +176,7 @@ public enum Coach {
         if let principle = Principles.strongest(for: card, in: principles) {
             return principle.reason(for: card)
         }
-        return "The \(card) works out better over the rest of the hand."
+        return "The \(card) would have worked out better over the rest of the hand."
     }
 
     // MARK: Post-hand review

@@ -91,6 +91,34 @@ struct ViewRenderingTests {
         render(HandSummaryView(game: game, result: game.lastHandResult!, onExit: {}, onPlayAgain: {}))
     }
 
+    @Test func onlySelectedCardsRiseWhilePassing() {
+        let five = Card(.five, .clubs), ten = Card(.ten, .clubs), king = Card(.king, .spades)
+        let selected: Set<Card> = [five, ten], hinted: Set<Card> = [ten, king]
+        // Passing: selection decides; a hint alone doesn't lift (so the count matches what you see).
+        #expect(HandView.lift(five, selected: selected, hinted: hinted, passing: true) == -26)
+        #expect(HandView.lift(ten, selected: selected, hinted: hinted, passing: true) == -26)
+        #expect(HandView.lift(king, selected: selected, hinted: hinted, passing: true) == 0)
+        // Playing: the hinted card rises a little.
+        #expect(HandView.lift(king, selected: [], hinted: hinted, passing: false) == -18)
+        #expect(HandView.lift(five, selected: [], hinted: hinted, passing: false) == 0)
+    }
+
+    @Test func bigMoments() async {
+        let game = makeGame()
+        let kinds: [GameController.Moment.Kind] = [
+            .queen(playedBy: 2, breaksHearts: true), .queen(playedBy: 0, breaksHearts: false), .heartsBroken(by: 3),
+        ]
+        for kind in kinds {
+            render(MomentView(moment: .init(kind: kind), players: game.players))
+        }
+        render(Text("table").modifier(TableShake(trigger: 1)))
+    }
+
+    @Test func hintBubbleWithBullets() {
+        render(HintBubble(hint: Hint(cards: [.queenOfSpades], reason: "Pass the Q♠.",
+                                     details: ["Q♠: with only 1 low spade to protect it, you could be forced to take it."])) {})
+    }
+
     @Test func resultsPanelForEveryKindOfUpdate() {
         var progress = PlayerProgress()
         for place in 1...4 {

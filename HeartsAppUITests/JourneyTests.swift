@@ -59,11 +59,12 @@ final class JourneyTests: XCTestCase {
         let deadline = Date().addingTimeInterval(120)
         while !next.exists && !playAgain.exists && Date() < deadline {
             let playable = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier BEGINSWITH 'hand.' AND value == 'playable'"))
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'hand.' AND value BEGINSWITH 'playable'"))
             if playable.count > 0 {
                 tapCard(playable.element(boundBy: 0))
             } else if statusText().contains("tap to continue") {
-                element("table.status").tap()
+                // Tap the table, like a player would, to skip the pause on a finished trick.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
             } else {
                 _ = next.waitForExistence(timeout: 0.3)
             }
@@ -140,11 +141,46 @@ final class JourneyTests: XCTestCase {
         waitForExpectations(timeout: 5)
         hint.tap()
         waitFor(element("table.hintBubble"), timeout: 15)
+        XCTAssertEqual(hint.label, "Hide hint", "the button must update along with the bubble")
 
         coach.tap()
         XCTAssertEqual(coach.label, "Coach off")
         XCTAssertFalse(element("table.hint").exists)
         XCTAssertFalse(element("table.hintBubble").exists)
+    }
+
+    /// Reported bug: select two cards, ask for a hint. The count must match the raised cards,
+    /// and hinted-but-unselected cards must not look selected.
+    func testHintWhileSelectingPassKeepsCountAndRaisedCardsInStep() {
+        launch()
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+        let baseline = waitFor(card("2-clubs")).frame.minY
+        tapCard(card("J-diamonds"))
+        tapCard(card("9-spades"))
+        XCTAssertEqual(element("table.pass").label, "Pass 2/3")
+
+        let hint = waitFor(element("table.hint"))
+        expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: hint)
+        waitForExpectations(timeout: 5)
+        hint.tap()
+        waitFor(element("table.hintBubble"), timeout: 15)
+        XCTAssertEqual(element("table.pass").label, "Pass 2/3", "asking for a hint must not change your selection")
+
+        let hand = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'hand.'"))
+        for i in 0..<hand.count {
+            let c = hand.element(boundBy: i)
+            let value = c.value as? String ?? ""
+            let raised = c.frame.minY < baseline - 5
+            XCTAssertEqual(raised, value.hasPrefix("selected"), "\(c.identifier) is \(value) but raised=\(raised)")
+        }
+
+        // Deselecting brings the card back down, hint or not.
+        tapCard(card("9-spades"))
+        XCTAssertEqual(element("table.pass").label, "Pass 1/3")
+        let deadline = Date().addingTimeInterval(3)
+        while card("9-spades").frame.minY < baseline - 1 && Date() < deadline { usleep(100_000) }
+        XCTAssertEqual(card("9-spades").frame.minY, baseline, accuracy: 1)
     }
 
     func testSettingsArePersisted() {

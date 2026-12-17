@@ -29,8 +29,12 @@ enum AppEnvironment {
     /// A fixed seed for new games (`-seed 42`), so UI tests always see the same deal.
     static var fixedSeed: UInt64? { value(after: "-seed").flatMap(UInt64.init) }
 
-    /// Multiplies animation pauses; UI tests run at a fraction of normal pacing.
-    static var timeScale: Double { isUITest ? 0.15 : 1 }
+    /// Multiplies animation pauses; UI tests run at a fraction of normal pacing
+    /// unless they pass `-timeScale 1` (e.g. to watch an animation at full length).
+    static var timeScale: Double {
+        if let custom = value(after: "-timeScale").flatMap(Double.init) { return custom }
+        return isUITest ? 0.15 : 1
+    }
 
     /// Clears the UI test sandbox. Called once at launch.
     static func resetUITestStateIfNeeded() {

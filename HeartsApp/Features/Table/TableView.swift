@@ -51,8 +51,14 @@ struct TableView: View {
                 HandView(game: game, cardSpace: cardSpace)
                     .padding(.bottom, 4)
             }
+            .modifier(TableShake(trigger: game.shakes))
 
             PassFlightView(game: game)
+
+            if let moment = game.moment {
+                MomentView(moment: moment, players: game.players)
+                    .transition(.opacity)
+            }
 
             if let toast = game.toast {
                 Text(toast)
@@ -142,6 +148,7 @@ struct TableView: View {
                 .foregroundStyle(.white.opacity(0.9))
                 .frame(height: 24)
                 .contentTransition(.opacity)
+                .accessibilityLabel(game.statusText.isEmpty ? game.turnAnnouncement : game.statusText)
                 .accessibilityIdentifier("table.status")
         }
     }
@@ -174,7 +181,7 @@ struct SeatView: View {
             Text(player.name)
                 .font(.rounded(13, .bold))
                 .foregroundStyle(.white)
-            Text("\(game.state.scores[player.id]) pts")
+            Text(points(game.state.scores[player.id]))
                 .font(.rounded(11, .medium))
                 .foregroundStyle(.white.opacity(0.75))
             HaulChips(haul: game.haul(for: player.id))
@@ -198,7 +205,6 @@ struct TrickView: View {
             if let trick = game.visibleTrick {
                 ForEach(trick.plays, id: \.card) { play in
                     CardView(card: play.card, width: cardWidth)
-                        .modifier(QueenPop(active: play.card == .queenOfSpades))
                         .rotationEffect(.degrees(rotation(for: play.seat)))
                         .matchedGeometryEffect(id: play.card, in: cardSpace)
                         .offset(position(for: play.seat))
@@ -260,6 +266,7 @@ struct HandView: View {
         let entryOffset = game.handEntryOffset
         let isMyTurn = game.isMyTurn
         let legal = game.legalCards
+        let passing = game.isPassing
 
         GeometryReader { geo in
             let width = min(70, geo.size.width / 5.2)
@@ -276,15 +283,19 @@ struct HandView: View {
                                     .strokeBorder(Theme.gold, lineWidth: 3)
                             }
                         }
-                        .matchedGeometryEffect(id: card, in: cardSpace)
-                        .offset(y: selectedPass.contains(card) ? -26 : 0)
+                        // The glow is drawn on the card itself, before any lift, so it moves with it.
                         .modifier(HintGlow(active: hinted.contains(card), width: width))
+                        .matchedGeometryEffect(id: card, in: cardSpace)
+                        .offset(y: Self.lift(card, selected: selectedPass, hinted: hinted, passing: passing))
+                        .zIndex(hinted.contains(card) ? 1 : 0)
                         .modifier(StartPulse(active: pulseTwo && card == .twoOfClubs, width: width))
                         .onTapGesture { tap(card) }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("hand.\(card.testID)")
-                        .accessibilityValue(selectedPass.contains(card) ? "selected"
-                                            : legal.contains(card) ? "playable" : "waiting")
+                        .accessibilityValue([
+                            selectedPass.contains(card) ? "selected" : legal.contains(card) ? "playable" : "waiting",
+                            hinted.contains(card) ? "hinted" : nil,
+                        ].compactMap { $0 }.joined(separator: ", "))
                         .accessibilityAddTraits(.isButton)
                         .transition(.asymmetric(
                             insertion: AnyTransition.offset(entryOffset).combined(with: .opacity)
@@ -299,6 +310,14 @@ struct HandView: View {
             .animation(.easeOut(duration: 0.15), value: isMyTurn)
         }
         .frame(height: 120)
+    }
+
+    /// How far a card rises. While passing only selected cards rise, so what's raised always matches
+    /// the "Pass n/3" count; a hint just glows. While playing, a hinted card rises a little.
+    static func lift(_ card: Card, selected: Set<Card>, hinted: Set<Card>, passing: Bool) -> CGFloat {
+        if selected.contains(card) { return -26 }
+        if hinted.contains(card) && !passing { return -18 }
+        return 0
     }
 
     private func tap(_ card: Card) {
@@ -385,7 +404,7 @@ struct YouStrip: View {
                 .background(Theme.red.gradient, in: Circle())
             Text("You")
                 .font(.rounded(14, .bold))
-            Text("\(game.state.scores[GameController.you]) pts")
+            Text(points(game.state.scores[GameController.you]))
                 .font(.rounded(12, .medium))
                 .opacity(0.75)
             Spacer()
@@ -442,24 +461,6 @@ struct PassFlightView: View {
 }
 
 /// The Q♠ lands big with a red glow, then settles: the table should notice the queen.
-struct QueenPop: ViewModifier {
-    let active: Bool
-    @State private var settled = false
-
-    func body(content: Content) -> some View {
-        if active {
-            content
-                .scaleEffect(settled ? 1 : 1.35)
-                .shadow(color: Theme.red.opacity(settled ? 0.45 : 0.95), radius: settled ? 8 : 22)
-                .onAppear {
-                    withAnimation(.spring(response: 0.5, dampingFraction: 0.5).delay(0.3)) { settled = true }
-                }
-        } else {
-            content
-        }
-    }
-}
-
 // MARK: - Coach
 
 struct HintButton: View {
@@ -495,10 +496,20 @@ struct HintBubble: View {
             Image(systemName: "lightbulb.fill")
                 .foregroundStyle(Theme.gold)
                 .font(.rounded(16, .bold))
-            Text(hint.reason)
-                .font(.rounded(15, .medium))
-                .foregroundStyle(Theme.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(hint.reason)
+                    .font(.rounded(15, .semibold))
+                ForEach(hint.details, id: \.self) { point in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("•")
+                        Text(point)
+                    }
+                    .font(.rounded(14, .medium))
+                    .foregroundStyle(Theme.ink.opacity(0.85))
+                }
+            }
+            .foregroundStyle(Theme.ink)
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(14)
@@ -524,7 +535,5 @@ struct HintGlow: ViewModifier {
                 }
             }
             .shadow(color: active ? Theme.gold.opacity(0.8) : .clear, radius: 10)
-            .offset(y: active ? -18 : 0)
-            .zIndex(active ? 1 : 0)
     }
 }

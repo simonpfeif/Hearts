@@ -180,7 +180,7 @@ struct CoachReview: View {
                                 .foregroundStyle(Theme.suitColor(insight.better.suit))
                             Text("instead of \(insight.played.description)")
                             Spacer(minLength: 0)
-                            Text("−\(insight.pointsSaved) pts")
+                            Text("−" + points(insight.pointsSaved))
                                 .font(.rounded(13, .heavy))
                                 .foregroundStyle(.green)
                         }

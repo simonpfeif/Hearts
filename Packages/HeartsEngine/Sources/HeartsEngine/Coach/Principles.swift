@@ -21,9 +21,9 @@ public enum PrincipleKind: String, Sendable, CaseIterable {
     /// The idea in a few words, for mentioning it as an alternative ("…is also a good plan").
     var plan: String? {
         switch self {
-        case .fishForQueen: "leading a low spade to hunt the Q♠"
-        case .voidShortSuit: "emptying your short suit"
-        case .cashSafeHighCard: "cashing a high card while everyone can follow"
+        case .fishForQueen: "leading a low spade to flush out the Q♠"
+        case .voidShortSuit: "getting rid of your short suit"
+        case .cashSafeHighCard: "playing a high card while everyone can still follow suit"
         case .dumpQueen: "dumping the Q♠"
         case .dumpHighSpade: "throwing away a high spade"
         case .stopTheMoon: "stopping the moon shot"
@@ -85,7 +85,7 @@ public enum Principles {
             guard !cards.isEmpty else { continue }
             let owners = voidOwners(suit)
             found.append(Principle(kind: .leadIntoVoid, cards: cards, priority: -40) { _ in
-                "\(owners) can't follow \(suit.symbol), so leading it invites them to dump points on you."
+                "\(owners) \(owners.contains(" and ") ? "have" : "has") no \(suit.name) left, so leading one lets them dump points on you."
             })
         }
 
@@ -95,7 +95,7 @@ public enum Principles {
         let lowSpades = Set(options.filter { $0.suit == .spades && $0.rank < .queen })
         if tracker.queenOfSpadesOut, !holdsBigSpade, !lowSpades.isEmpty, !voidSuits.contains(.spades) {
             found.append(Principle(kind: .fishForQueen, cards: lowSpades, priority: 85) { card in
-                "Lead the \(card) to hunt the Q♠. You hold no spade higher than the queen, so you can't get stuck with her, and whoever has her may be forced to play her."
+                "Lead the \(card) to flush out the Q♠. You have no spade higher than the queen, so she can't land on you."
             })
         }
 
@@ -105,8 +105,8 @@ public enum Principles {
             guard (1...2).contains(mine.count), tracker.unseen(in: suit).count >= 3,
                   let top = mine.max(by: { $0.rank < $1.rank }), options.contains(top) else { continue }
             found.append(Principle(kind: .voidShortSuit, cards: [top], priority: 70) { card in
-                let after = mine.count == 1 ? "you'll be out of \(suit.symbol)" : "you're one step from being out of \(suit.symbol)"
-                return "Lead the \(card) to empty your short \(suit.symbol): \(after), so you can throw away points when it's led."
+                let goal = mine.count == 1 ? "short-suit yourself in \(suit.name)" : "start short-suiting yourself in \(suit.name)"
+                return "Lead the \(card) to \(goal). Then you can play any card when \(suit.name) are led."
             })
         }
 
@@ -116,7 +116,7 @@ public enum Principles {
             let high = Set(options.filter { $0.suit == suit && $0.rank >= .jack })
             guard !high.isEmpty else { continue }
             found.append(Principle(kind: .cashSafeHighCard, cards: high, priority: 60) { card in
-                "Cash the \(card) now, while everyone can still follow \(suit.symbol) and no one can dump points on it."
+                "Play the \(card) now, while everyone still has \(suit.name) and can't dump points on it."
             })
         }
 
@@ -125,7 +125,7 @@ public enum Principles {
             let higher = tracker.unseen(in: .hearts).filter { $0.rank > lowHeart.rank }.count
             if higher >= 2 {
                 found.append(Principle(kind: .leadLowHeart, cards: [lowHeart], priority: 55) { card in
-                    "Lead the \(card): \(higher) higher hearts are still out, so someone else should win it."
+                    "Lead the \(card). With \(higher) higher hearts still out, someone else should win the trick."
                 })
             }
         }
@@ -136,7 +136,7 @@ public enum Principles {
             let higher = tracker.unseen(in: suit).filter { $0.rank > low.rank }.count
             guard higher >= 2 else { continue }
             found.append(Principle(kind: .safeLowLead, cards: [low], priority: 50) { card in
-                "Lead the \(card): \(higher) higher \(suit.symbol) are still out, so someone else will probably win the trick."
+                "Lead the \(card). With \(higher) higher \(suit.name) still out, someone else will probably win the trick."
             })
         }
         return found
@@ -162,26 +162,26 @@ public enum Principles {
 
         if options[0].suit != lead {
             // Void in the led suit: a free discard.
-            let lacking = "You're out of \(lead.symbol)."
+            let lacking = "You have no \(lead.name), so"
             if options.contains(.queenOfSpades) {
                 found.append(Principle(kind: .dumpQueen, cards: [.queenOfSpades], priority: 90) { _ in
-                    "\(lacking) Dump the Q♠ on \(names[winnerSeat])!"
+                    "\(lacking) dump the Q♠ on \(names[winnerSeat])!"
                 })
             }
             let bigSpades = Set(options.filter { $0.suit == .spades && $0.rank > .queen })
             if tracker.queenOfSpadesOut, !bigSpades.isEmpty {
                 found.append(Principle(kind: .dumpHighSpade, cards: bigSpades, priority: 80) { card in
-                    "\(lacking) Throw away the \(card) while you can: high spades can catch the Q♠ later."
+                    "\(lacking) get rid of the \(card) now. If you keep it, it could end up winning the Q♠."
                 })
             }
             if let heart = options.filter({ $0.suit == .hearts }).max(by: byRank) {
                 found.append(Principle(kind: .dumpHighHeart, cards: [heart], priority: 70) { card in
-                    "\(lacking) Unload the \(card) now so you don't get stuck winning it later."
+                    "\(lacking) throw away the \(card) before it wins you a trick later."
                 })
             }
             if let high = options.filter({ !$0.isPenalty }).max(by: byRank) {
                 found.append(Principle(kind: .shedHighCard, cards: [high], priority: 45) { card in
-                    "\(lacking) Shed the \(card), a high card that could win you an unwanted trick later."
+                    "\(lacking) throw away the \(card). High cards like it can win you tricks you don't want."
                 })
             }
             return found
@@ -198,23 +198,23 @@ public enum Principles {
         if isLast, points <= 0,
            let top = options.filter({ $0 != .queenOfSpades }).max(by: byRank), top.rank > winner.rank {
             found.append(Principle(kind: .winCleanTrickLast, cards: [top], priority: 65) { card in
-                "You're last and this trick has no points, so win it with the \(card) and get rid of a high card."
+                "You play last and this trick has no points, so win it with the \(card) and get rid of a high card."
             })
         }
         if let duck = ducks.max(by: byRank) {
-            let pts = points > 0 ? " It already has \(points) point\(points == 1 ? "" : "s") in it." : ""
+            let pts = points > 0 ? " The trick already has \(points) point\(points == 1 ? "" : "s") in it." : ""
             found.append(Principle(kind: .duck, cards: [duck], priority: 60) { card in
-                "Duck under the \(winner) with the \(card) so you don't win the trick.\(pts)"
+                "Play the \(card) to stay under the \(winner) and let someone else win.\(pts)"
             })
             let lower = Set(ducks).subtracting([duck])
             if !lower.isEmpty {
                 found.append(Principle(kind: .duck, cards: lower, priority: 40) { card in
-                    "The \(card) stays under the \(winner), so you won't win the trick."
+                    "The \(card) also stays under the \(winner), so you won't win the trick."
                 })
             }
         } else if !isLast, let low = options.filter({ $0 != .queenOfSpades }).min(by: byRank) {
             found.append(Principle(kind: .cantDuckPlayLow, cards: [low], priority: 55) { card in
-                "You can't get under the \(winner). Play your lowest \(lead.symbol) and hope someone goes higher."
+                "You can't go under the \(winner), so play your lowest \(lead.singular) and hope someone plays higher."
             })
         }
         return found

@@ -57,7 +57,7 @@ import Testing
         try state.apply(.play(seat: 1, card: Card(.king, .clubs)))
         // Seat 2 holds only the 3♣ in clubs: it ducks under the K♣.
         let text = Coach.explain(card: Card(.three, .clubs), state: state, seat: 2, names: names)
-        #expect(text.contains("Duck under the K♣"))
+        #expect(text.contains("stay under the K♣"))
     }
 
     @Test(arguments: 0..<UInt64(12))
@@ -80,5 +80,80 @@ import Testing
             return !Coach.review(handStart: start, tricks: end.completedTricks, seat: 0, names: names).isEmpty
         }
         #expect(noted.count >= 3)
+    }
+
+    // MARK: - Wording
+
+    private func cards(_ text: String) -> [Card] {
+        text.split(separator: " ").map { token in
+            let suit: Suit = switch token.last! {
+            case "c": .clubs
+            case "d": .diamonds
+            case "s": .spades
+            default: .hearts
+            }
+            return Card(Rank.allCases.first { $0.label == String(token.dropLast()) }!, suit)
+        }
+    }
+
+    @Test func passReasonsAreOneBulletPerIdea() {
+        let hand = cards("Ks 10c 5c 2s 3s 4d 8d Jd Kd Ad 2h 3h 4h")
+        let bullets = Coach.passReasons(cards("Ks 10c 5c"), hand: hand)
+        #expect(bullets == [
+            "K♠: a high spade like this can get stuck winning the Q♠.",
+            "10♣ and 5♣: short-suits you in clubs, so you can play any card when clubs are led.",
+        ])
+    }
+
+    @Test func passReasonForTheQueenCountsLowSpades() {
+        let hand = cards("Qs 3s Ah Kh 2c 3c 4c 5c 2d 3d 4d 5d 6d")
+        let bullets = Coach.passReasons(cards("Qs Ah Kh"), hand: hand)
+        #expect(bullets.first == "Q♠: with only 1 low spade to protect it, you could be forced to take it.")
+        #expect(bullets.last == "A♥ and K♥: high hearts win tricks that are full of points.")
+    }
+
+    @Test func passReasonsForSingleCardsAndPartialSuits() {
+        let hand = cards("Ad Kd 3d 9c 2c 3c 4c 2s 3s 4s 2h 3h 4h")
+        #expect(Coach.passReasons(cards("Ad Kd"), hand: hand)
+            == ["A♦ and K♦: high cards win tricks you'd rather lose."])
+        #expect(Coach.passReasons(cards("3d"), hand: cards("3d 9c"))
+            == ["3♦: short-suits you in diamonds, so you can play any card when diamonds are led."])
+        #expect(Coach.passReasons(cards("9c"), hand: hand)
+            == ["9♣: gets you closer to running out of clubs."])
+    }
+
+    @Test func passHintNamesTheCardsHighestSuitFirst() {
+        var rng = SeededRNG(seed: 1)
+        let hint = Coach.passHint(state: GameState(seed: 8), seat: 0, rng: &rng)!
+        #expect(hint.reason.hasPrefix("Pass the "))
+        #expect(hint.reason.hasSuffix("."))
+        #expect(!hint.details.isEmpty)
+    }
+
+    /// Every hint in a few real hands reads as plain sentences: no semicolons, no sentence starting with a number.
+    @Test(arguments: 0..<UInt64(4))
+    func hintsReadAsPlainSentences(seed: UInt64) throws {
+        var state = GameState(seed: seed)
+        var rng = SeededRNG(seed: seed)
+        let quick = SearchBot(minSamples: 8, maxSamples: 8, timeBudget: nil)
+        var texts: [String] = []
+        if let pass = Coach.passHint(state: state, seat: 0, rng: &rng) { texts += [pass.reason] + pass.details }
+        for seat in 0..<4 {
+            try state.apply(.pass(seat: seat, cards: SolidBot().choosePass(state: state, seat: seat, rng: &rng)))
+        }
+        while state.phase == .playing, let seat = state.turn {
+            if let hint = Coach.playHint(state: state, seat: seat, names: names, rng: &rng, search: quick) {
+                texts += [hint.reason] + hint.details
+            }
+            try state.apply(.play(seat: seat, card: SolidBot().choosePlay(state: state, seat: seat, rng: &rng)))
+        }
+        for text in texts {
+            #expect(!text.contains(";"), "\(text)")
+            // A bullet may start with a card ("9♣: …"), but not with a bare number ("6 higher…").
+            let leadingNumber = text.prefix { $0.isNumber }
+            #expect(leadingNumber.isEmpty || text.dropFirst(leadingNumber.count).first != " ", "\(text)")
+            #expect(!text.contains("  "), "\(text)")
+            #expect(text.last.map { ".!)".contains($0) } ?? false, "\(text)")
+        }
     }
 }
