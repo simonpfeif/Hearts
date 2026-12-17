@@ -86,7 +86,7 @@ public enum Coach {
         let pickPriority = Principles.strongest(for: pick.card, in: principles)?.priority ?? 0
         if let other = principles.filter({ $0.priority > pickPriority && $0.cards.isDisjoint(with: group) })
             .max(by: { $0.priority < $1.priority }), let plan = other.kind.plan {
-            details.append("Also reasonable: \(plan). It came out slightly worse when the coach played this hand out.")
+            details.append("Also reasonable: \(plan).")
         }
         return Hint(cards: [pick.card] + group.filter { $0 != pick.card }, reason: reason, details: details)
     }
@@ -100,12 +100,10 @@ public enum Coach {
                 return principle.reason(for: pick.card)
             }
         }
-        let rounded = Int(pick.expectedPoints.rounded())
-        let points = rounded == 1 ? "1 point" : "\(rounded) points"
         if pick.winsTrick > 0.6 {
-            return "Play the \(pick.card). It usually wins this trick, but this is a cheap trick to take. It came out best when the coach played this hand out many ways (about \(points) for you)."
+            return "Play the \(pick.card). It will probably win this trick, but this is a cheap trick to take."
         }
-        return "Play the \(pick.card). It came out best when the coach played this hand out many ways (about \(points) for you)."
+        return "Play the \(pick.card). It's your safest option here."
     }
 
     /// Cards that play exactly alike: same suit, with nothing still in play between them

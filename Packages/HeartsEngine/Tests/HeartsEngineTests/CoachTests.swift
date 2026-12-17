@@ -154,6 +154,10 @@ import Testing
             #expect(leadingNumber.isEmpty || text.dropFirst(leadingNumber.count).first != " ", "\(text)")
             #expect(!text.contains("  "), "\(text)")
             #expect(text.last.map { ".!)".contains($0) } ?? false, "\(text)")
+            // Players don't know the coach simulates hands; don't talk about it.
+            for jargon in ["played this hand out", "came out", "simulat", "samples"] {
+                #expect(!text.contains(jargon), "\(text)")
+            }
         }
     }
 }

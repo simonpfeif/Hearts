@@ -162,7 +162,7 @@ struct CoachPuzzleTests {
                                      takesQueen: 0.1, winsTrick: 0.8)
         let text = Coach.reasonFor(likelyWin, principles: [duck])
         #expect(!text.contains("someone else"))
-        #expect(text.contains("usually wins"))
+        #expect(text.contains("probably win this trick"))
         let likelyLose = CardAnalysis(card: Card(.nine, .diamonds), value: 0, expectedPoints: 1,
                                       takesQueen: 0, winsTrick: 0.2)
         #expect(Coach.reasonFor(likelyLose, principles: [duck]).contains("someone else"))
