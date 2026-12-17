@@ -133,7 +133,12 @@ final class JourneyTests: XCTestCase {
         let coach = waitFor(element("table.coach"))
         XCTAssertEqual(coach.label, "Coach on")
 
-        waitFor(element("table.hint")).tap()
+        // Let the table finish sliding in before tapping.
+        waitFor(element("table.pass"))
+        let hint = waitFor(element("table.hint"))
+        expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: hint)
+        waitForExpectations(timeout: 5)
+        hint.tap()
         waitFor(element("table.hintBubble"), timeout: 15)
 
         coach.tap()

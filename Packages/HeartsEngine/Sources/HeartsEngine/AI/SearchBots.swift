@@ -61,7 +61,7 @@ public struct SearchBot: Bot {
     public func choosePlay(state: GameState, seat: Int, rng: inout SeededRNG) -> Card {
         let options = state.legalPlays(for: seat)
         if options.count == 1 { return options[0] }
-        return evaluate(state: state, seat: seat, rng: &rng).min { $0.value < $1.value }!.card
+        return analyze(state: state, seat: seat, rng: &rng, statistics: false).best.card
     }
 
     /// Average result of each legal card (lower is better: own points minus the others' average).
@@ -71,7 +71,8 @@ public struct SearchBot: Bot {
 
     /// Plays each legal card out in many sampled deals and measures how it goes.
     /// Every card is tried in the same deals, so differences between cards are measured precisely.
-    public func analyze(state: GameState, seat: Int, rng: inout SeededRNG) -> SearchAnalysis {
+    /// `statistics: false` skips the per-card extras (trick wins, Q♠, points) for speed: CPU players only need values.
+    public func analyze(state: GameState, seat: Int, rng: inout SeededRNG, statistics: Bool = true) -> SearchAnalysis {
         let options = state.legalPlays(for: seat)
         let tracker = CardTracker(state: state, seat: seat)
         let trickIndex = state.completedTricks.count
@@ -90,6 +91,7 @@ public struct SearchBot: Bot {
                 try! sim.apply(.play(seat: seat, card: card))
                 Rollout.finishHand(&sim)
                 values[i].append(Rollout.value(of: sim, for: seat))
+                guard statistics else { continue }
                 points[i] += Double(sim.handHistory.last?.rawPoints[seat] ?? 0)
                 if sim.completedTricks.indices.contains(trickIndex), sim.completedTricks[trickIndex].winner == seat {
                     wins[i] += 1
@@ -141,7 +143,8 @@ public struct SearchAnalysis: Sendable {
     }
 
     /// Cards whose result is within noise of the best: within max(`minGap`, 1.5 standard errors).
-    public func closeToBest(minGap: Double = 0.5) -> [CardAnalysis] {
+    /// `minGap` also absorbs the playout policy's own bias (it never plans several tricks ahead).
+    public func closeToBest(minGap: Double = 0.75) -> [CardAnalysis] {
         let top = best
         return cards.filter { option in
             option.card == top.card

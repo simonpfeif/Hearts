@@ -1,16 +1,35 @@
 name: CI
 
+# Engine tests run on Linux for every push and pull request: fast, cheap, plentiful runners.
+# The full app suite (unit + journey UI tests) needs a Mac, which is slower to get and uses
+# 10x minutes on private repos, so it runs on pull requests or when started by hand
+# (Actions tab > CI > Run workflow).
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
+  engine:
+    name: Engine tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.1
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine tests
+        working-directory: Packages/HeartsEngine
+        run: swift test
+
+  app:
+    name: App tests (macOS)
+    if: github.event_name != 'push'
+    needs: engine
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -21,8 +40,8 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Engine, app unit and journey tests with coverage
-        run: scripts/test.sh all
+      - name: App unit and journey tests with coverage
+        run: SKIP_ENGINE=1 scripts/test.sh all
 
       - name: Upload test results
         if: always()

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs every test (engine via swift test, then app unit + journey UI tests via xcodebuild) with code coverage, then prints a coverage summary.
-# Usage: scripts/test.sh [unit|ui|all]   (default: all)
+# Usage: scripts/test.sh [unit|ui|all]   (default: all). SKIP_ENGINE=1 skips the engine tests (CI runs them on Linux).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,7 +13,7 @@ if [ -z "$DEVICE" ]; then
 fi
 echo "Testing on: $DEVICE"
 
-if [ "$WHAT" != "ui" ]; then
+if [ "$WHAT" != "ui" ] && [ -z "${SKIP_ENGINE:-}" ]; then
   echo "== Engine tests =="
   (cd Packages/HeartsEngine && swift test)
 fi

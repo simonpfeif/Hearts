@@ -16,22 +16,82 @@ public struct Insight: Hashable, Sendable, Identifiable {
     public let reason: String
 }
 
-/// The coach: live hints using the Expert search, plain-English reasons from rules of thumb,
+/// The coach: live hints from the search, settled and explained by named principles of good play,
 /// and a post-hand review with perfect information.
 public enum Coach {
     // MARK: Hints
 
+    /// What to play, and why. The search measures every legal card; among the cards it rates as
+    /// equally good (within its noise), the coach prefers the one a strong player would choose on
+    /// principle, and explains the pick with that principle or with what the search measured.
     public static func playHint(state: GameState, seat: Int, names: [String], rng: inout SeededRNG,
-                                search: SearchBot = SearchBot(minSamples: 24, maxSamples: 300, timeBudget: .milliseconds(300))) -> Hint? {
+                                search: SearchBot = SearchBot(minSamples: 40, maxSamples: 400,
+                                                              timeBudget: .milliseconds(350))) -> Hint? {
         let options = state.legalPlays(for: seat)
         guard !options.isEmpty else { return nil }
-        let best = options.count == 1
-            ? options[0]
-            : search.evaluate(state: state, seat: seat, rng: &rng).min { $0.value < $1.value }!.card
-        let reason = options.count == 1
-            ? "It's your only legal card."
-            : explain(card: best, state: state, seat: seat, names: names)
-        return Hint(cards: [best], reason: reason)
+        if options.count == 1 { return Hint(cards: options, reason: "It's your only legal card.") }
+
+        let analysis = search.analyze(state: state, seat: seat, rng: &rng)
+        let principles = Principles.detect(state: state, seat: seat, names: names)
+        let close = analysis.closeToBest()
+        // Highest principle score first; the search's value breaks remaining ties.
+        let pick = close.max { a, b in
+            let sa = Principles.score(a.card, in: principles), sb = Principles.score(b.card, in: principles)
+            return sa != sb ? sa < sb : a.value > b.value
+        }!
+        let group = equivalents(of: pick.card, among: options, state: state)
+
+        var reason = reasonFor(pick, principles: principles)
+        if group.count > 1 {
+            let others = group.filter { $0 != pick.card }.map(\.description).joined(separator: " or ")
+            reason += " The \(others) would do exactly the same."
+        }
+        let best = analysis.best
+        if !group.contains(best.card), Principles.strongest(for: best.card, in: principles) != nil {
+            reason += " (Close call: the \(best.card) is about as good.)"
+        }
+        // A clearly stronger idea the search measured as worse here: name it, so the hint doesn't hide it.
+        let pickPriority = Principles.strongest(for: pick.card, in: principles)?.priority ?? 0
+        if let other = principles.filter({ $0.priority > pickPriority && $0.cards.isDisjoint(with: group) })
+            .max(by: { $0.priority < $1.priority }), let plan = other.kind.plan {
+            reason += " \(plan.prefix(1).uppercased() + plan.dropFirst()) is the other good plan, but it does slightly worse when the coach plays this hand out."
+        }
+        return Hint(cards: [pick.card] + group.filter { $0 != pick.card }, reason: reason)
+    }
+
+    /// The reason for a hinted card: its principle, unless what the search measured contradicts it.
+    static func reasonFor(_ pick: CardAnalysis, principles: [Principle]) -> String {
+        if let principle = Principles.strongest(for: pick.card, in: principles) {
+            // These reasons promise someone else wins the trick; don't say that if they usually won't.
+            let promisesLosing: Set<PrincipleKind> = [.safeLowLead, .leadLowHeart, .duck, .cantDuckPlayLow]
+            if !(promisesLosing.contains(principle.kind) && pick.winsTrick > 0.6) {
+                return principle.reason(for: pick.card)
+            }
+        }
+        let rounded = Int(pick.expectedPoints.rounded())
+        let points = rounded == 1 ? "1 point" : "\(rounded) points"
+        if pick.winsTrick > 0.6 {
+            return "The \(pick.card) works out best when the coach plays the hand out many ways. It usually wins this trick, but it's a cheap one to take: about \(points) for you this hand."
+        }
+        return "The \(pick.card) works out best when the coach plays the hand out many ways: about \(points) for you this hand."
+    }
+
+    /// Cards that play exactly alike: same suit, with nothing still in play between them
+    /// (e.g. A♦ and K♦). Point cards that differ (Q♠, J♦ when it counts) stand alone.
+    static func equivalents(of card: Card, among options: [Card], state: GameState) -> [Card] {
+        let special: (Card) -> Bool = { $0 == .queenOfSpades || ($0 == .jackOfDiamonds && state.rules.jackOfDiamonds) }
+        guard !special(card) else { return [card] }
+        let gone = Set(state.completedTricks.flatMap(\.cards))
+        let suit = options.filter { $0.suit == card.suit && !special($0) }.sorted()
+        func touching(_ a: Card, _ b: Card) -> Bool {
+            let lo = min(a.rank.rawValue, b.rank.rawValue), hi = max(a.rank.rawValue, b.rank.rawValue)
+            return (lo + 1 ..< hi).allSatisfy { gone.contains(Card(Rank(rawValue: $0)!, card.suit)) }
+        }
+        guard var i = suit.firstIndex(of: card) else { return [card] }
+        var j = i
+        while i > 0, touching(suit[i - 1], suit[i]) { i -= 1 }
+        while j < suit.count - 1, touching(suit[j], suit[j + 1]) { j += 1 }
+        return Array(suit[i...j])
     }
 
     public static func passHint(state: GameState, seat: Int, rng: inout SeededRNG) -> Hint? {
@@ -56,56 +116,13 @@ public enum Coach {
 
     // MARK: Explanations
 
-    /// Why `card` is a good play right now, in one friendly sentence.
+    /// Why `card` is a good play right now, in one friendly sentence (used by the review).
     public static func explain(card: Card, state: GameState, seat: Int, names: [String]) -> String {
-        guard let trick = state.currentTrick else { return "" }
-        let tracker = CardTracker(state: state, seat: seat)
-        let hand = state.hands[seat]
-        let points = trick.points(rules: state.rules)
-        let suit = card.suit.symbol
-
-        if let shooter = SharpBot.moonThreat(tracker), let w = TrickMath.winningCard(trick),
-           card.suit == trick.leadSuit, card.rank > w.rank, trick.winner == shooter {
-            return "\(names[shooter]) is going for the moon. Take this trick with the \(card) to stop them."
+        let principles = Principles.detect(state: state, seat: seat, names: names)
+        if let principle = Principles.strongest(for: card, in: principles) {
+            return principle.reason(for: card)
         }
-
-        guard let lead = trick.leadSuit, let winner = TrickMath.winningCard(trick) else {
-            // Leading.
-            if card.suit == .spades && card.rank < .queen && tracker.queenOfSpadesOut && !hand.contains(.queenOfSpades) {
-                return "Lead a low spade to smoke out the Q♠: whoever has it may be forced to play it."
-            }
-            let higher = tracker.unseen(in: card.suit).filter { $0.rank > card.rank }.count
-            if card.suit == .hearts {
-                return "Lead the \(card): \(higher) higher heart\(higher == 1 ? " is" : "s are") still out, so you probably won't win it."
-            }
-            if higher >= 2 {
-                return "Lead the \(card): \(higher) higher \(suit) are still out, so someone else will probably win the trick."
-            }
-            return "The \(card) is your safest lead: it's least likely to win a trick with points."
-        }
-
-        if card.suit != lead {
-            if card == .queenOfSpades { return "You're out of \(lead.symbol). Dump the Q♠ on someone else!" }
-            if card.suit == .hearts { return "You're out of \(lead.symbol). Unload the \(card) now so you don't get stuck with it later." }
-            if card.suit == .spades && card.rank > .queen && tracker.queenOfSpadesOut {
-                return "You're out of \(lead.symbol). Get rid of the \(card) while you can: high spades can catch the Q♠."
-            }
-            return "You're out of \(lead.symbol). Shed a high card like the \(card)."
-        }
-
-        let isLast = trick.plays.count == 3
-        if card.rank < winner.rank {
-            let pts = points > 0 ? " It already has \(points) point\(points == 1 ? "" : "s") in it." : ""
-            return "Duck under the \(winner) with the \(card) so you don't win the trick.\(pts)"
-        }
-        if isLast && points <= 0 {
-            return "No points in this trick, so win it with the \(card) and get rid of a high card."
-        }
-        let lowest = hand.filter { $0.suit == lead }.min { $0.rank < $1.rank }
-        if card == lowest {
-            return "You can't get under the \(winner). Play your lowest \(suit) and hope someone goes higher."
-        }
-        return "You'll probably take this trick anyway, so use it to shed the \(card)."
+        return "The \(card) works out better over the rest of the hand."
     }
 
     // MARK: Post-hand review

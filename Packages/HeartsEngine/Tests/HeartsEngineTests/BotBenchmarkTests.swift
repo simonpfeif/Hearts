@@ -89,7 +89,7 @@ struct TopTierBenchmarks {
     @Test func masterBeatsExpert() {
         let master = SearchBot(minSamples: 60, maxSamples: 60, timeBudget: nil)
         let expert = SearchBot(minSamples: 12, maxSamples: 12, timeBudget: nil)
-        let r = benchmark(strong: master, weak: expert, games: 20)
+        let r = benchmark(strong: master, weak: expert, games: 80)
         print("Master \(r.strong) vs Expert \(r.weak) points/hand")
         #expect(r.strong < r.weak)
     }

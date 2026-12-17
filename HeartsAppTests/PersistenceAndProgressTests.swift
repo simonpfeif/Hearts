@@ -185,8 +185,9 @@ struct PersistenceAndProgressTests {
         game.requestHint()
         await game.settle()
         let hint = try! #require(game.hint)
-        #expect(hint.cards.count == 1)
-        #expect(game.legalCards.contains(hint.cards[0]))
+        // One card, or a few that play exactly alike (e.g. 3♣ and 4♣).
+        #expect(!hint.cards.isEmpty)
+        #expect(Set(hint.cards).isSubset(of: game.legalCards))
         game.play(hint.cards[0])
         await game.settle()
         #expect(game.hint == nil)
