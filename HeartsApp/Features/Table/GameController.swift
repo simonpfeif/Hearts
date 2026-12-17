@@ -59,6 +59,18 @@ final class GameController {
     /// Shown in the status line right after the exchange.
     private(set) var passBanner: String?
 
+    // Coach
+    /// Hints and the post-hand review. Persisted as the "coach.enabled" preference.
+    var coachEnabled: Bool {
+        didSet { defaults.set(coachEnabled, forKey: "coach.enabled") }
+    }
+    private(set) var hint: Hint?
+    private(set) var isFetchingHint = false
+    /// "In retrospect" notes for the hand that just ended.
+    private(set) var handReview: [Insight] = []
+    /// The state before the first card of the current hand.
+    private var handStart: GameState?
+
     /// Seconds between CPU plays.
     var cpuDelay: Double
     /// Seconds a finished trick stays on the table (tap to skip).
@@ -71,9 +83,25 @@ final class GameController {
     /// Debug: let an autopilot game count toward your league (to test the results screen).
     var autopilotRecordsProgress = false
 
+    /// Where the game is saved after every move (nil: not saved).
+    private let store: GameStore?
+    private let defaults: UserDefaults
+    /// Multiplies every animation pause; tests use 0 to run instantly.
+    let timeScale: Double
+    /// The game-driving task in flight (CPU turns, pass exchange…), so tests can wait for it.
+    private(set) var work: Task<Void, Never>?
+    /// The coach's search in flight.
+    private(set) var hintTask: Task<Void, Never>?
+
     init(rules: RuleSet, tiers: [BotTier], ranked: Bool = false, seed: UInt64 = .random(in: 0...UInt64.max),
-         cpuDelay: Double = 0.4, trickPause: Double = 1.1, autoPlayForcedMoves: Bool = false) {
+         cpuDelay: Double = 0.4, trickPause: Double = 1.1, autoPlayForcedMoves: Bool = false,
+         store: GameStore? = .live, defaults: UserDefaults = AppEnvironment.defaults,
+         timeScale: Double = AppEnvironment.timeScale) {
         precondition(tiers.count == 3)
+        self.store = store
+        self.defaults = defaults
+        self.timeScale = timeScale
+        greyOutUnplayable = defaults.object(forKey: "play.greyOut") as? Bool ?? true
         self.seed = seed
         self.tiers = tiers
         self.ranked = ranked
@@ -82,6 +110,7 @@ final class GameController {
         self.cpuDelay = cpuDelay
         self.trickPause = trickPause
         self.autoPlayForcedMoves = autoPlayForcedMoves
+        coachEnabled = defaults.object(forKey: "coach.enabled") as? Bool ?? true
 
         let cast = [("Maya", "🦊", Color.orange), ("Leo", "🐻", Color.brown),
                     ("Kai", "🐼", Color.indigo), ("Zoe", "🐨", Color.teal),
@@ -112,14 +141,25 @@ final class GameController {
         default: CGSize(width: 0, height: 160)
         }
     }
-    var isMyTurn: Bool { state.turn == Self.you && !isBusy }
-    var isPassing: Bool { state.phase == .passing && state.passes[Self.you] == nil && !isBusy }
+    // Read every input before combining them: `&&` short-circuits, and a SwiftUI view only
+    // re-renders for properties it actually read, so a skipped read leaves the hand stale.
+    var isMyTurn: Bool {
+        let turn = state.turn, busy = isBusy
+        return turn == Self.you && !busy
+    }
+    var isPassing: Bool {
+        let phase = state.phase, passed = state.passes[Self.you] != nil, busy = isBusy
+        return phase == .passing && !passed && !busy
+    }
     var legalCards: Set<Card> { isMyTurn ? Set(state.legalPlays(for: Self.you)) : [] }
+
+    /// Settings switch "Grey out unplayable cards" (on by default).
+    var greyOutUnplayable: Bool
 
     /// Cards to grey out in your hand. On your turn: anything illegal. Off-turn on the first trick:
     /// everything but the 2♣ if you hold it, otherwise hearts and the Q♠ ("no blood on the first trick").
     var dimmedCards: Set<Card> {
-        guard state.phase == .playing else { return [] }
+        guard greyOutUnplayable, state.phase == .playing else { return [] }
         let hand = Set(myHand)
         if isMyTurn { return hand.subtracting(legalCards) }
         guard state.isFirstTrick else { return [] }
@@ -177,37 +217,74 @@ final class GameController {
     // MARK: - Lifecycle
 
     /// Resume a saved game.
-    convenience init(saved: SavedGame, cpuDelay: Double, trickPause: Double, autoPlayForcedMoves: Bool) {
+    convenience init(saved: SavedGame, cpuDelay: Double, trickPause: Double, autoPlayForcedMoves: Bool,
+                     store: GameStore? = .live, defaults: UserDefaults = AppEnvironment.defaults,
+                     timeScale: Double = AppEnvironment.timeScale) {
         self.init(rules: saved.state.rules, tiers: saved.tiers, ranked: saved.ranked ?? false, seed: saved.seed,
-                  cpuDelay: cpuDelay, trickPause: trickPause, autoPlayForcedMoves: autoPlayForcedMoves)
+                  cpuDelay: cpuDelay, trickPause: trickPause, autoPlayForcedMoves: autoPlayForcedMoves,
+                  store: store, defaults: defaults, timeScale: timeScale)
         state = saved.state
         rng = saved.rng
+        handStart = saved.handStart
         lastHandResult = state.handHistory.last
     }
 
     /// Saves after every change; a finished game is removed so Home offers a fresh one.
     private func persist() {
-        guard autopilot == nil else { return } // debug runs don't overwrite your real game
+        guard let store, autopilot == nil else { return } // debug runs don't overwrite your real game
         if state.phase == .gameOver {
-            GameStore.clear()
+            store.clear()
         } else {
-            GameStore.save(SavedGame(seed: seed, tiers: tiers, state: state, rng: rng, ranked: ranked))
+            store.save(snapshot)
         }
     }
 
+    /// Everything needed to resume this game.
+    var snapshot: SavedGame {
+        SavedGame(seed: seed, tiers: tiers, state: state, rng: rng, ranked: ranked, handStart: handStart)
+    }
+
+    /// Sleeps for an animation pause, scaled by `timeScale`.
+    private func pause(_ seconds: Double) async {
+        let scaled = seconds * timeScale
+        guard scaled > 0 else { await Task.yield(); return }
+        try? await Task.sleep(for: .seconds(scaled))
+    }
+
+    /// Runs game-driving work, remembered in `work` so it can be awaited.
+    private func launch(_ body: @escaping @MainActor () async -> Void) {
+        work = Task { await body() }
+    }
+
+    /// Waits until the game stops moving on its own: the CPUs have played and it's your move or the hand is over.
+    func settle() async {
+        while let current = work {
+            await current.value
+            if work == current { work = nil }
+        }
+        await hintTask?.value
+    }
+
+    #if DEBUG
+    /// Test hook: put the game in an exact position.
+    func setStateForTesting(_ newState: GameState) {
+        state = newState
+    }
+    #endif
+
     func start() {
+        submitBotPasses()
         persist()
         if state.phase == .handOver || state.phase == .gameOver {
             showHandSummary = true
             return
         }
-        submitBotPasses()
         if let autopilot, isPassing {
             selectedPass = Set(autopilot.choosePass(state: state, seat: Self.you, rng: &rng))
             confirmPass()
             return
         }
-        Task { await runCPUs() }
+        launch { await self.runCPUs() }
     }
 
     /// Skip the rest of the pause on a finished trick.
@@ -230,6 +307,7 @@ final class GameController {
     func confirmPass() {
         guard isPassing, selectedPass.count == GameState.passCount else { return }
         let cards = Array(selectedPass)
+        hint = nil
         let direction = state.passDirection
         let target = direction.target(from: Self.you)
         // The seat whose pass lands with you.
@@ -237,7 +315,11 @@ final class GameController {
         let keep = state.hands[Self.you].filter { !cards.contains($0) }
 
         isBusy = true
-        Task {
+        launch { await self.exchangePass(cards: cards, target: target, giver: giver, keep: keep) }
+    }
+
+    private func exchangePass(cards: [Card], target: Int, giver: Int, keep: [Card]) async {
+        do {
             // 1. Your three cards lift out of the hand and fly to the receiver.
             outgoingTarget = target
             outgoingLaunched = false
@@ -246,10 +328,10 @@ final class GameController {
                 handOverride = keep
                 selectedPass = []
             }
-            try? await Task.sleep(for: .seconds(0.15)) // a beat with the cards lifted
+            await pause(0.15) // a beat with the cards lifted
             Haptics.thud()
             withAnimation(.smooth(duration: 0.55)) { outgoingLaunched = true }
-            try? await Task.sleep(for: .seconds(0.6))
+            await pause(0.6)
             outgoingCards = []
             outgoingLaunched = false
 
@@ -258,7 +340,7 @@ final class GameController {
             passBanner = "\(players[giver].name) passed you 3 cards"
             _ = try? state.apply(.pass(seat: Self.you, cards: cards))
             persist()
-            try? await Task.sleep(for: .milliseconds(20))
+            await pause(0.02)
             withAnimation(.smooth(duration: 0.5)) {
                 handOverride = nil
                 recentlyReceived = Set(state.received[Self.you])
@@ -266,7 +348,7 @@ final class GameController {
             Haptics.tap()
 
             // 3. A moment to look at them before play starts.
-            try? await Task.sleep(for: .seconds(1.3))
+            await pause(1.3)
             handEntryOffset = CGSize(width: 0, height: 160)
             withAnimation(.easeOut(duration: 0.2)) {
                 passBanner = nil
@@ -276,14 +358,57 @@ final class GameController {
         }
     }
 
+    // MARK: - Coach
+
+    var canAskForHint: Bool { coachEnabled && (isMyTurn || isPassing) && !isFetchingHint }
+
+    func toggleCoach() {
+        withAnimation(Theme.snappy) {
+            coachEnabled.toggle()
+            if !coachEnabled { hint = nil }
+        }
+        Haptics.select()
+    }
+
+    /// Ask the coach what to play (or pass). Runs the search off the main thread.
+    func requestHint() {
+        guard canAskForHint else { return }
+        if hint != nil { withAnimation(Theme.snappy) { hint = nil }; return } // tap again to dismiss
+        isFetchingHint = true
+        let snapshot = state
+        let names = players.map(\.name)
+        let passing = isPassing
+        let hintRNG = rng
+        let me = Self.you
+        hintTask = Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> Hint? in
+                var r = hintRNG
+                return passing
+                    ? Coach.passHint(state: snapshot, seat: me, rng: &r)
+                    : Coach.playHint(state: snapshot, seat: me, names: names, rng: &r)
+            }.value
+            isFetchingHint = false
+            // Ignore a stale answer if the game moved on meanwhile.
+            guard snapshot == state, coachEnabled else { return }
+            withAnimation(Theme.bouncy) { hint = result }
+            Haptics.select()
+        }
+    }
+
+    private func reviewFinishedHand() {
+        guard coachEnabled, let start = handStart else { handReview = []; return }
+        handReview = Coach.review(handStart: start, tricks: state.completedTricks,
+                                  seat: Self.you, names: players.map(\.name))
+    }
+
     func play(_ card: Card) {
         guard isMyTurn, legalCards.contains(card) else {
             if isMyTurn { Haptics.warning(); flashToast(illegalReason(card)) }
             return
         }
-        Task {
-            await perform(.play(seat: Self.you, card: card))
-            await runCPUs()
+        launch {
+            await self.perform(.play(seat: Self.you, card: card))
+            await self.runCPUs()
         }
     }
 
@@ -296,7 +421,7 @@ final class GameController {
         }
         submitBotPasses()
         persist()
-        Task { await runCPUs() }
+        launch { await self.runCPUs() }
     }
 
     // MARK: - Engine driving
@@ -314,7 +439,7 @@ final class GameController {
         guard !isBusy else { return }
         while state.phase == .playing, let turn = state.turn {
             if turn == Self.you, let autopilot, !autopilotPassOnly {
-                try? await Task.sleep(for: .seconds(cpuDelay))
+                await pause(cpuDelay)
                 await perform(.play(seat: turn, card: autopilot.choosePlay(state: state, seat: turn, rng: &rng)))
                 continue
             }
@@ -322,7 +447,7 @@ final class GameController {
                 let legal = state.legalPlays(for: Self.you)
                 // Never auto-play the opening 2♣: the player starts the game themselves.
                 guard autoPlayForcedMoves, legal.count == 1, !mustLeadTwoOfClubs else { return }
-                try? await Task.sleep(for: .seconds(0.35))
+                await pause(0.35)
                 await perform(.play(seat: Self.you, card: legal[0]))
                 continue
             }
@@ -336,7 +461,7 @@ final class GameController {
                 let card = bot.choosePlay(state: snapshot, seat: turn, rng: &r)
                 return (card, r)
             }
-            try? await Task.sleep(for: .seconds(cpuDelay))
+            await pause(cpuDelay)
             let (card, nextRNG) = await thinking.value
             rng = nextRNG
             isBusy = false
@@ -344,8 +469,8 @@ final class GameController {
         }
         if state.phase == .handOver || state.phase == .gameOver {
             showHandSummary = true
-            if autopilot != nil, !autopilotPassOnly, state.phase == .handOver {
-                try? await Task.sleep(for: .seconds(0.8))
+            if autopilot != nil, !autopilotPassOnly, autopilotRecordsProgress, state.phase == .handOver {
+                await pause(0.8)
                 nextHand()
                 if let autopilot, isPassing {
                     selectedPass = Set(autopilot.choosePass(state: state, seat: Self.you, rng: &rng))
@@ -362,8 +487,12 @@ final class GameController {
             persist()
         }
 
+        if state.phase == .playing, state.isFirstTrick, state.currentTrick?.plays.isEmpty == true {
+            handStart = state
+        }
         var events: [GameEvent] = []
         withAnimation(Theme.snappy) {
+            hint = nil
             events = (try? state.apply(action)) ?? []
             if case .play(Self.you, _) = action { recentlyReceived = [] }
             // Keep a just-finished trick on screen in the same update that completes it.
@@ -380,21 +509,21 @@ final class GameController {
             case .heartsBroken:
                 flashToast("Hearts broken! 💔")
             case let .trickWon(seat, _, points):
-                let pause = trickPause
-                let hold = Task { _ = try? await Task.sleep(for: .seconds(pause)) }
+                let hold = Task { await pause(trickPause) }
                 holdTask = hold
                 await hold.value
                 holdTask = nil
                 sweepTarget = seat
                 // Let the new transition target render before removing the cards.
-                try? await Task.sleep(for: .milliseconds(30))
+                await pause(0.03)
                 withAnimation(.smooth(duration: 0.3)) { heldTrick = nil }
-                try? await Task.sleep(for: .seconds(0.22))
+                await pause(0.22)
                 sweepTarget = nil
                 if seat == Self.you && points >= 13 { Haptics.warning() }
                 else if seat == Self.you && points > 0 { Haptics.thud() }
             case .handScored(let result):
                 lastHandResult = result
+                reviewFinishedHand()
                 if result.moonShooter == Self.you { Haptics.success() }
             case .gameOver(let winners):
                 if winners.contains(Self.you) { Haptics.success() }
@@ -408,6 +537,7 @@ final class GameController {
     private func flashToast(_ text: String) {
         withAnimation(Theme.snappy) { toast = text }
         Task {
+            // Reading time, so not sped up by timeScale.
             try? await Task.sleep(for: .seconds(1.6))
             if toast == text { withAnimation(Theme.snappy) { toast = nil } }
         }

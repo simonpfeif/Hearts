@@ -23,6 +23,8 @@ struct HomeView: View {
                             .frame(width: 44, height: 44)
                             .background(.ultraThinMaterial, in: Circle())
                     }
+                    .accessibilityLabel("Settings")
+                    .accessibilityIdentifier("home.settings")
                 }
                 .padding(.horizontal)
 
@@ -32,6 +34,8 @@ struct HomeView: View {
 
                 LeagueCard(progress: progress)
                     .padding(.horizontal, 24)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("home.league")
 
                 VStack(spacing: 12) {
                     if canContinue {
@@ -39,15 +43,18 @@ struct HomeView: View {
                             Label("Continue", systemImage: "play.fill")
                         }
                         .buttonStyle(PillButtonStyle(color: .white, foreground: Theme.red))
+                        .accessibilityIdentifier("home.continue")
                         Button { onPlay(.ranked) } label: {
                             Label("New Game", systemImage: "plus")
                         }
                         .buttonStyle(PillButtonStyle(color: .white.opacity(0.18)))
+                        .accessibilityIdentifier("home.newGame")
                     } else {
                         Button { onPlay(.ranked) } label: {
                             Label("Play", systemImage: "play.fill")
                         }
                         .buttonStyle(PillButtonStyle(color: .white, foreground: Theme.red))
+                        .accessibilityIdentifier("home.play")
                     }
 
                     Menu {
@@ -62,6 +69,7 @@ struct HomeView: View {
                             .foregroundStyle(.white.opacity(0.85))
                             .padding(.vertical, 6)
                     }
+                    .accessibilityIdentifier("home.practice")
                 }
                 .padding(.horizontal, 40)
                 .padding(.bottom, 24)
@@ -105,12 +113,14 @@ struct SettingsView: View {
     @AppStorage("play.autoForced.v2") private var autoPlayForced = false
     @AppStorage("deck.fourColor") private var fourColor = true
     @AppStorage("haptics") private var haptics = true
+    @AppStorage("coach.enabled") private var coach = true
+    @AppStorage("play.greyOut") private var greyOut = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Rules") {
+                Section {
                     Picker("Game ends at", selection: $endScore) {
                         Text("50").tag(50)
                         Text("100").tag(100)
@@ -121,6 +131,18 @@ struct SettingsView: View {
                         Text("+26 to others").tag(false)
                         Text("−26 to you").tag(true)
                     }
+                } header: {
+                    Text("Practice rules")
+                } footer: {
+                    Text("Ranked games always use standard rules: game to 100, no J♦, Q♠ breaks hearts, moon gives +26 to others.")
+                }
+                Section {
+                    Toggle("Coach", isOn: $coach)
+                        .accessibilityIdentifier("settings.coach")
+                } header: {
+                    Text("Coach")
+                } footer: {
+                    Text("Hints during play and a short review after each hand. You can also toggle it with the cap icon at the table.")
                 }
                 Section("Gameplay") {
                     Picker("CPU speed", selection: $cpuSpeed) {
@@ -129,18 +151,17 @@ struct SettingsView: View {
                         Text("Fast").tag(1.8)
                     }
                     Toggle("Four-color deck", isOn: $fourColor)
+                    Toggle("Grey out unplayable cards", isOn: $greyOut)
+                        .accessibilityIdentifier("settings.greyOut")
                     Toggle("Auto-play forced moves", isOn: $autoPlayForced)
                     Toggle("Haptics", isOn: $haptics)
-                }
-                Section {
-                    Text("Rule changes apply to your next game.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Settings")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("settings.done")
+                }
             }
         }
     }

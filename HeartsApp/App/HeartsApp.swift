@@ -3,22 +3,31 @@ import HeartsEngine
 
 @main
 struct HeartsApp: App {
+    init() {
+        AppEnvironment.resetUITestStateIfNeeded()
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView()
+            if AppEnvironment.isUnitTest {
+                Color.clear // unit tests drive the code directly
+            } else {
+                RootView()
+                    .defaultAppStorage(AppEnvironment.defaults)
+            }
         }
     }
 }
 
 /// Player preferences, persisted with @AppStorage.
 struct Preferences {
-    @AppStorage("rules.jackOfDiamonds") var jackOfDiamonds = false
-    @AppStorage("rules.endScore") var endScore = 100
-    @AppStorage("rules.moonSubtracts") var moonSubtracts = false
-    @AppStorage("rules.queenBreaksHearts") var queenBreaksHearts = true
-    @AppStorage("cpu.speed") var cpuSpeed = 1.0
-    @AppStorage("play.autoForced.v2") var autoPlayForced = false
-    @AppStorage("haptics") var haptics = true
+    @AppStorage("rules.jackOfDiamonds", store: AppEnvironment.defaults) var jackOfDiamonds = false
+    @AppStorage("rules.endScore", store: AppEnvironment.defaults) var endScore = 100
+    @AppStorage("rules.moonSubtracts", store: AppEnvironment.defaults) var moonSubtracts = false
+    @AppStorage("rules.queenBreaksHearts", store: AppEnvironment.defaults) var queenBreaksHearts = true
+    @AppStorage("cpu.speed", store: AppEnvironment.defaults) var cpuSpeed = 1.0
+    @AppStorage("play.autoForced.v2", store: AppEnvironment.defaults) var autoPlayForced = false
+    @AppStorage("haptics", store: AppEnvironment.defaults) var haptics = true
 
     var rules: RuleSet {
         RuleSet(jackOfDiamonds: jackOfDiamonds, endScore: endScore,
@@ -38,8 +47,8 @@ enum GameMode: Equatable {
 struct RootView: View {
     @State private var game: GameController?
     @State private var lastMode: GameMode = .ranked
-    @State private var savedGame: SavedGame? = GameStore.load()
-    @State private var progress = ProgressStore.load()
+    @State private var savedGame: SavedGame? = GameStore.live.load()
+    @State private var progress = ProgressStore.live.load()
     private let prefs = Preferences()
 
     var body: some View {
@@ -68,12 +77,15 @@ struct RootView: View {
             }
             newGame(.ranked, seed: seed)
             if args.contains("-autopilot") {
-                game?.autopilot = SolidBot()
+                game?.autopilot = args.contains("-rookie") ? RookieBot() as any Bot : SolidBot()
                 game?.cpuDelay = 0.05
                 game?.trickPause = 0.1
                 game?.autopilotRecordsProgress = args.contains("-record")
             }
             if args.contains("-autopass") { game?.autopilot = SolidBot(); game?.autopilotPassOnly = true }
+            if args.contains("-hint") {
+                Task { try? await Task.sleep(for: .seconds(4)); game?.requestHint() }
+            }
         }
         #endif
     }
@@ -90,19 +102,22 @@ struct RootView: View {
     }
 
     private func exitToHome() {
-        savedGame = GameStore.load()
+        savedGame = GameStore.live.load()
         withAnimation(Theme.bouncy) { game = nil }
     }
 
-    private func newGame(_ mode: GameMode, seed: UInt64 = .random(in: 0...UInt64.max)) {
-        GameStore.clear()
+    private func newGame(_ mode: GameMode, seed: UInt64? = nil) {
+        let seed = seed ?? AppEnvironment.fixedSeed ?? .random(in: 0...UInt64.max)
+        GameStore.live.clear()
         Haptics.enabled = prefs.haptics
         lastMode = mode
         let tiers: [BotTier] = switch mode {
         case .ranked: ProgressionConfig.standard.opponents(for: progress.rank).shuffled()
         case .practice(let tier): [tier, tier, tier]
         }
-        show(GameController(rules: prefs.rules, tiers: tiers, ranked: mode == .ranked, seed: seed,
+        // Ranked games always use standard rules so LP is comparable; custom rules are for practice.
+        let rules = mode == .ranked ? RuleSet.standard : prefs.rules
+        show(GameController(rules: rules, tiers: tiers, ranked: mode == .ranked, seed: seed,
                             cpuDelay: 0.4 / prefs.cpuSpeed,
                             trickPause: 1.1 / prefs.cpuSpeed,
                             autoPlayForcedMoves: prefs.autoPlayForced))
@@ -111,7 +126,7 @@ struct RootView: View {
     private func show(_ controller: GameController) {
         controller.onGameFinished = { state in
             let update = progress.record(game: state)
-            ProgressStore.save(progress)
+            ProgressStore.live.save(progress)
             return update
         }
         withAnimation(Theme.bouncy) { game = controller }

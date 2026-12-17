@@ -178,6 +178,7 @@ public struct PlayerProgress: Hashable, Codable, Sendable {
     /// Records a finish in `place` (1–4) after the given hands.
     public mutating func record(place: Int, hands: [HandResult], seat: Int = 0,
                                 config: ProgressionConfig = .standard) -> ProgressUpdate {
+        precondition((1...4).contains(place), "place is 1–4")
         var events: [ProgressUpdate.Event] = []
         gamesPlayed += 1
         if place == 1 { gamesWon += 1 }

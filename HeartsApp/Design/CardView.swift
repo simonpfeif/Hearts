@@ -124,3 +124,8 @@ struct CardBackView: View {
     .padding()
     .background(Theme.tableBackground)
 }
+
+extension Card {
+    /// Stable id for UI tests, e.g. "Q-spades".
+    var testID: String { "\(rank.label)-\(suit)" }
+}

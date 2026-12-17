@@ -19,17 +19,24 @@ struct HandSummaryView: View {
                 }
             }
 
+            if game.coachEnabled {
+                CoachReview(insights: game.handReview, players: game.players)
+            }
+
             if isGameOver, let update = game.progressUpdate {
                 ResultsPanel(update: update)
             }
 
             if isGameOver {
                 Button("Play Again", action: onPlayAgain).buttonStyle(PillButtonStyle())
+                    .accessibilityIdentifier("summary.playAgain")
                 Button("Home", action: onExit)
                     .font(.rounded(16, .semibold))
                     .foregroundStyle(Theme.ink.opacity(0.7))
+                    .accessibilityIdentifier("summary.home")
             } else {
                 Button("Next Hand") { game.nextHand() }.buttonStyle(PillButtonStyle())
+                    .accessibilityIdentifier("summary.nextHand")
             }
         }
         .padding(24)
@@ -146,5 +153,49 @@ struct ResultsPanel: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// "In retrospect": up to three moments where another card would have saved points.
+struct CoachReview: View {
+    let insights: [Insight]
+    let players: [PlayerInfo]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Coach review", systemImage: "graduationcap.fill")
+                .font(.rounded(14, .bold))
+                .foregroundStyle(Theme.ink.opacity(0.7))
+            if insights.isEmpty {
+                Text("Nicely played, no notes this hand.")
+                    .font(.rounded(14, .medium))
+                    .foregroundStyle(Theme.ink.opacity(0.75))
+            } else {
+                ForEach(insights) { insight in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 4) {
+                            Text("Trick \(insight.trickNumber):").bold()
+                            Text("\(insight.better.description)")
+                                .bold()
+                                .foregroundStyle(Theme.suitColor(insight.better.suit))
+                            Text("instead of \(insight.played.description)")
+                            Spacer(minLength: 0)
+                            Text("−\(insight.pointsSaved) pts")
+                                .font(.rounded(13, .heavy))
+                                .foregroundStyle(.green)
+                        }
+                        .font(.rounded(14, .medium))
+                        .foregroundStyle(Theme.ink)
+                        Text(insight.reason)
+                            .font(.rounded(12, .medium))
+                            .foregroundStyle(Theme.ink.opacity(0.65))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .background(Theme.gold.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

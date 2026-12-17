@@ -1,0 +1,108 @@
+import SwiftUI
+import Testing
+@testable import Hearts
+@testable import HeartsEngine
+
+/// Renders every screen in its main states. Catches crashes in view code (bad indexes, missing state)
+/// and keeps the views covered; the journey UI tests check the behavior.
+@MainActor
+@Suite("View rendering", .serialized, .timeLimit(.minutes(2)))
+struct ViewRenderingTests {
+
+    private func render(_ view: some View, size: CGSize = CGSize(width: 393, height: 852)) {
+        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+        renderer.scale = 1
+        #expect(renderer.uiImage != nil)
+    }
+
+    @Test func homeScreenInEveryLeague() {
+        for league in League.allCases {
+            var progress = PlayerProgress()
+            progress.debugSet(rank: LeagueRank(league, league == .champion ? 1 : 2), lp: 50)
+            render(HomeView(progress: progress, canContinue: league == .gold, onPlay: { _ in }, onContinue: {}))
+            render(LeagueBadge(rank: progress.rank))
+        }
+    }
+
+    @Test func leagueCardDuringAPromotionSeries() {
+        var progress = PlayerProgress()
+        progress.debugSet(rank: LeagueRank(.gold, 1), lp: 150)
+        for _ in 0..<3 { _ = progress.record(place: 1, hands: []) }
+        render(LeagueCard(progress: progress))
+    }
+
+    @Test func settingsScreen() {
+        render(SettingsView())
+    }
+
+    @Test func cardsInBothDeckStyles() {
+        let defaults = AppEnvironment.defaults
+        let saved = defaults.object(forKey: "deck.fourColor")
+        defer { defaults.set(saved, forKey: "deck.fourColor") }
+        for fourColor in [true, false] {
+            defaults.set(fourColor, forKey: "deck.fourColor")
+            render(HStack {
+                ForEach(Card.fullDeck, id: \.self) { CardView(card: $0, width: 40, dimmed: $0.suit == .hearts) }
+            }, size: CGSize(width: 2200, height: 80))
+        }
+        render(CardBackView())
+        render(HStack { ForEach(Suit.allCases, id: \.self) { SuitIcon(suit: $0, size: 20) } })
+    }
+
+    @Test func tableWhilePassing() async {
+        let game = makeGame()
+        game.start()
+        await game.settle()
+        render(TableView(game: game, onExit: {}, onPlayAgain: {}))
+        for card in game.myHand.prefix(3) { game.togglePass(card) }
+        render(TableView(game: game, onExit: {}, onPlayAgain: {}))
+    }
+
+    @Test func tableMidHandWithHintAndToast() async {
+        let game = makeGame(seed: youHoldTwoOfClubs)
+        game.start()
+        await game.settle()
+        await game.passThree()
+        game.play(game.myHand.first { $0 != .twoOfClubs }!) // illegal: shows a toast
+        game.requestHint()
+        await game.settle()
+        #expect(game.hint != nil)
+        render(TableView(game: game, onExit: {}, onPlayAgain: {}))
+        game.play(.twoOfClubs)
+        await game.settle()
+        render(TableView(game: game, onExit: {}, onPlayAgain: {}))
+    }
+
+    @Test func handSummaryAndGameOver() async {
+        let game = makeGame(ranked: true)
+        var progress = PlayerProgress()
+        game.onGameFinished = { progress.record(game: $0) }
+        game.start()
+        await game.settle()
+        await game.passThree()
+        await game.playOutHand()
+        let result = try! #require(game.lastHandResult)
+        render(TableView(game: game, onExit: {}, onPlayAgain: {}))
+        render(HandSummaryView(game: game, result: result, onExit: {}, onPlayAgain: {}))
+        render(CoachReview(insights: game.handReview, players: game.players))
+
+        game.coachEnabled = false
+        await game.playToGameOver()
+        render(HandSummaryView(game: game, result: game.lastHandResult!, onExit: {}, onPlayAgain: {}))
+    }
+
+    @Test func resultsPanelForEveryKindOfUpdate() {
+        var progress = PlayerProgress()
+        for place in 1...4 {
+            render(ResultsPanel(update: progress.record(place: place, hands: [])))
+        }
+        // Climb far enough to see promotions and series events.
+        for _ in 0..<12 {
+            render(ResultsPanel(update: progress.record(place: 1, hands: [])))
+        }
+        progress.debugSet(rank: LeagueRank(.platinum, 3), lp: 0)
+        for _ in 0..<3 {
+            render(ResultsPanel(update: progress.record(place: 4, hands: [])))
+        }
+    }
+}

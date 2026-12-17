@@ -31,7 +31,20 @@ struct TableView: View {
                 }
                 .padding(.horizontal, 8)
                 Spacer(minLength: 0)
+                if let hint = game.hint {
+                    HintBubble(hint: hint) { game.requestHint() }
+                        .padding(.horizontal, 20)
+                        .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
+                }
                 statusArea
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .trailing) {
+                        if game.coachEnabled && (game.isMyTurn || game.isPassing) {
+                            HintButton(game: game)
+                                .padding(.trailing, 16)
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
                 YouStrip(game: game)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 22)
@@ -50,6 +63,7 @@ struct TableView: View {
                     .shadow(radius: 8, y: 4)
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
                     .offset(y: -40)
+                    .accessibilityIdentifier("table.toast")
             }
 
             if game.showHandSummary, let result = game.lastHandResult {
@@ -72,6 +86,8 @@ struct TableView: View {
                     .frame(width: 38, height: 38)
                     .background(.ultraThinMaterial, in: Circle())
             }
+            .accessibilityLabel("Exit")
+            .accessibilityIdentifier("table.exit")
             Spacer()
             HStack(spacing: 6) {
                 Text("Hand \(game.state.handNumber + 1)")
@@ -82,8 +98,18 @@ struct TableView: View {
             .font(.rounded(14, .semibold))
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("table.handInfo")
             Spacer()
-            Color.clear.frame(width: 38, height: 38)
+            Button { game.toggleCoach() } label: {
+                Image(systemName: game.coachEnabled ? "graduationcap.fill" : "graduationcap")
+                    .font(.rounded(16, .bold))
+                    .foregroundStyle(game.coachEnabled ? Theme.gold : .white.opacity(0.7))
+                    .frame(width: 38, height: 38)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .accessibilityLabel(game.coachEnabled ? "Coach on" : "Coach off")
+            .accessibilityIdentifier("table.coach")
         }
         .foregroundStyle(.white)
         .padding(.horizontal)
@@ -107,7 +133,8 @@ struct TableView: View {
             }
             .buttonStyle(PillButtonStyle(color: game.selectedPass.count == 3 ? Theme.red : .white.opacity(0.25)))
             .disabled(game.selectedPass.count < 3)
-            .padding(.horizontal, 60)
+            .accessibilityIdentifier("table.pass")
+            .padding(.horizontal, 80)
             .transition(.scale.combined(with: .opacity))
         } else {
             Text(game.statusText)
@@ -115,6 +142,7 @@ struct TableView: View {
                 .foregroundStyle(.white.opacity(0.9))
                 .frame(height: 24)
                 .contentTransition(.opacity)
+                .accessibilityIdentifier("table.status")
         }
     }
 }
@@ -154,6 +182,7 @@ struct SeatView: View {
         }
         .frame(width: 84)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("seat.\(player.id)")
     }
 }
 
@@ -220,32 +249,45 @@ struct HandView: View {
     let cardSpace: Namespace.ID
 
     var body: some View {
+        // Read all game state here, outside the GeometryReader, so SwiftUI reliably
+        // redraws the hand when any of it changes (e.g. greying cards when your turn starts).
+        let cards = game.myHand
+        let dimmed = game.dimmedCards
+        let selectedPass = game.selectedPass
+        let received = game.recentlyReceived
+        let hinted = Set(game.hint?.cards ?? [])
+        let pulseTwo = game.mustLeadTwoOfClubs
+        let entryOffset = game.handEntryOffset
+        let isMyTurn = game.isMyTurn
+        let legal = game.legalCards
+
         GeometryReader { geo in
-            let cards = game.myHand
             let width = min(70, geo.size.width / 5.2)
             let spacing = cards.count > 1
                 ? min(width * 0.9, (geo.size.width - 24 - width) / CGFloat(cards.count - 1)) - width
                 : 0
-            let dimmed = game.dimmedCards
 
             HStack(spacing: spacing) {
                 ForEach(cards, id: \.self) { card in
-                    let selected = game.selectedPass.contains(card)
-                    let received = game.recentlyReceived.contains(card)
-                    CardView(card: card, width: width,
-                             dimmed: dimmed.contains(card))
+                    CardView(card: card, width: width, dimmed: dimmed.contains(card))
                         .overlay {
-                            if received {
+                            if received.contains(card) {
                                 RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
                                     .strokeBorder(Theme.gold, lineWidth: 3)
                             }
                         }
                         .matchedGeometryEffect(id: card, in: cardSpace)
-                        .offset(y: selected ? -26 : 0)
-                        .modifier(StartPulse(active: game.mustLeadTwoOfClubs && card == .twoOfClubs, width: width))
+                        .offset(y: selectedPass.contains(card) ? -26 : 0)
+                        .modifier(HintGlow(active: hinted.contains(card), width: width))
+                        .modifier(StartPulse(active: pulseTwo && card == .twoOfClubs, width: width))
                         .onTapGesture { tap(card) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("hand.\(card.testID)")
+                        .accessibilityValue(selectedPass.contains(card) ? "selected"
+                                            : legal.contains(card) ? "playable" : "waiting")
+                        .accessibilityAddTraits(.isButton)
                         .transition(.asymmetric(
-                            insertion: AnyTransition.offset(game.handEntryOffset).combined(with: .opacity)
+                            insertion: AnyTransition.offset(entryOffset).combined(with: .opacity)
                                 .animation(.smooth(duration: 0.4).delay(Double(cards.firstIndex(of: card) ?? 0) * 0.03)),
                             // Played cards glide to the trick via matched geometry; passed cards use PassFlightView.
                             removal: .identity
@@ -253,8 +295,8 @@ struct HandView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .animation(Theme.snappy, value: game.selectedPass)
-            .animation(.easeOut(duration: 0.15), value: game.isMyTurn)
+            .animation(Theme.snappy, value: selectedPass)
+            .animation(.easeOut(duration: 0.15), value: isMyTurn)
         }
         .frame(height: 120)
     }
@@ -367,11 +409,14 @@ struct PassFlightView: View {
     let game: GameController
 
     var body: some View {
+        // Read state outside the GeometryReader so changes always redraw.
+        let launched = game.outgoingLaunched
+        let target = game.outgoingTarget
+        let outgoing = game.outgoingCards
         GeometryReader { geo in
-            let launched = game.outgoingLaunched
             let start = CGPoint(x: geo.size.width / 2, y: geo.size.height - 95)
-            let end = seatPoint(game.outgoingTarget, in: geo.size)
-            ForEach(Array(game.outgoingCards.enumerated()), id: \.element) { index, card in
+            let end = seatPoint(target, in: geo.size)
+            ForEach(Array(outgoing.enumerated()), id: \.element) { index, card in
                 let spread = CGFloat(index - 1)
                 CardView(card: card, width: 66)
                     .rotationEffect(.degrees(Double(spread) * (launched ? 6 : 9)))
@@ -412,5 +457,74 @@ struct QueenPop: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+// MARK: - Coach
+
+struct HintButton: View {
+    let game: GameController
+
+    var body: some View {
+        Button { game.requestHint() } label: {
+            Group {
+                if game.isFetchingHint {
+                    ProgressView().tint(Theme.ink)
+                } else {
+                    Image(systemName: game.hint == nil ? "lightbulb.fill" : "lightbulb.slash.fill")
+                }
+            }
+            .font(.rounded(17, .bold))
+            .foregroundStyle(Theme.ink)
+            .frame(width: 44, height: 44)
+            .background(Theme.gold, in: Circle())
+            .shadow(color: Theme.gold.opacity(0.5), radius: 8)
+        }
+        .disabled(game.isFetchingHint)
+        .accessibilityLabel(game.hint == nil ? "Hint" : "Hide hint")
+        .accessibilityIdentifier("table.hint")
+    }
+}
+
+struct HintBubble: View {
+    let hint: Hint
+    var onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "lightbulb.fill")
+                .foregroundStyle(Theme.gold)
+                .font(.rounded(16, .bold))
+            Text(hint.reason)
+                .font(.rounded(15, .medium))
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+        .onTapGesture(perform: onDismiss)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("table.hintBubble")
+    }
+}
+
+/// The coach's suggested card(s): lifted with a gold glow.
+struct HintGlow: ViewModifier {
+    let active: Bool
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if active {
+                    RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
+                        .strokeBorder(Theme.gold, lineWidth: 3)
+                }
+            }
+            .shadow(color: active ? Theme.gold.opacity(0.8) : .clear, radius: 10)
+            .offset(y: active ? -18 : 0)
+            .zIndex(active ? 1 : 0)
     }
 }

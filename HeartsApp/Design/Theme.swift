@@ -21,7 +21,7 @@ enum Theme {
     static let diamondBlue = Color(red: 0.10, green: 0.42, blue: 0.93)
 
     /// Four-color deck: ♠ black, ♣ green, ♥ red, ♦ blue (on by default; toggle in Settings).
-    static var fourColorDeck: Bool { UserDefaults.standard.object(forKey: "deck.fourColor") as? Bool ?? true }
+    static var fourColorDeck: Bool { AppEnvironment.defaults.object(forKey: "deck.fourColor") as? Bool ?? true }
 
     static func suitColor(_ suit: Suit) -> Color {
         guard fourColorDeck else { return suit.isRed ? red : ink }

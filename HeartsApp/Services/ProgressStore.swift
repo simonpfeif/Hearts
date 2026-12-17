@@ -2,19 +2,23 @@ import Foundation
 import HeartsEngine
 
 /// Saves your league, LP and level between launches.
-enum ProgressStore {
-    private static let key = "progress.v1"
+struct ProgressStore: @unchecked Sendable {
+    static let key = "progress.v1"
+    let defaults: UserDefaults
 
-    static func load() -> PlayerProgress {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    /// The app's real store (or the UI test sandbox).
+    static let live = ProgressStore(defaults: AppEnvironment.defaults)
+
+    func load() -> PlayerProgress {
+        guard let data = defaults.data(forKey: Self.key),
               let progress = try? JSONDecoder().decode(PlayerProgress.self, from: data)
         else { return PlayerProgress() }
         return progress
     }
 
-    static func save(_ progress: PlayerProgress) {
+    func save(_ progress: PlayerProgress) {
         if let data = try? JSONEncoder().encode(progress) {
-            UserDefaults.standard.set(data, forKey: key)
+            defaults.set(data, forKey: Self.key)
         }
     }
 }
