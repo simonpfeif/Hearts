@@ -5,8 +5,6 @@ enum Theme {
     static let red = Color(red: 1.0, green: 0.23, blue: 0.36)
     static let ink = Color(red: 0.11, green: 0.12, blue: 0.23)
     static let gold = Color(red: 1.0, green: 0.78, blue: 0.25)
-    /// Amber-yellow readable as text on the white summary panel (score deltas).
-    static let scoreYellow = Color(red: 0.93, green: 0.64, blue: 0.0)
 
     static let tableTop = Color(red: 0.13, green: 0.55, blue: 0.45)
     static let tableBottom = Color(red: 0.05, green: 0.30, blue: 0.33)

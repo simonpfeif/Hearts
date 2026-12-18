@@ -91,6 +91,11 @@ struct ViewRenderingTests {
         ])
         render(CoachReview(review: HandReview(insights: game.handReview.insights, moon: moon), players: game.players))
         render(MoonReviewCard(moon: moon))
+        let pass = PassReview(headline: "Your pass", points: [
+            "You passed the 3♦ and 5♣ but kept the A♠ and K♠. Passing high cards (or emptying a short suit) usually helps you more than passing low ones.",
+            "Passing the A♠ and K♠ instead of the 3♦ and 5♣ would likely have kept the Q♠ off you.",
+        ])
+        render(CoachReview(review: HandReview(insights: [], moon: nil, pass: pass), players: game.players))
         // A row whose better card would have shot the moon shows the moon, not "−4 pts".
         let moonRow = Insight(trickNumber: 3, played: Card(.five, .spades), better: Card(.king, .spades), pointsSaved: 4,
                               reason: "If the others had played the same cards, you'd have shot the moon: 26 points to each of them instead of you.",
@@ -122,6 +127,13 @@ struct ViewRenderingTests {
             render(MomentView(moment: .init(kind: kind), players: game.players))
         }
         render(Text("table").modifier(TableShake(trigger: 1)))
+    }
+
+    /// Hand points: under 4 green, 4–8 grey, over 8 red.
+    @Test func handPointColors() {
+        for delta in [-10, 0, 1, 3] { #expect(HandSummaryView.deltaColor(delta) == .green) }
+        for delta in [4, 6, 8] { #expect(HandSummaryView.deltaColor(delta) == Theme.ink.opacity(0.45)) }
+        for delta in [9, 13, 26] { #expect(HandSummaryView.deltaColor(delta) == Theme.red) }
     }
 
     @Test func hintBubbleWithBullets() {

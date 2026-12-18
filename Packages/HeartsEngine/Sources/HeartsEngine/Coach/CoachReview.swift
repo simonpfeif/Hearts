@@ -14,14 +14,17 @@ public struct HandReview: Hashable, Sendable {
     /// Your plays where another card would have saved points, in trick order.
     public let insights: [Insight]
     public let moon: MoonReview?
+    /// A clear-cut weak pass, if there was one.
+    public let pass: PassReview?
 
-    public init(insights: [Insight], moon: MoonReview?) {
+    public init(insights: [Insight], moon: MoonReview?, pass: PassReview? = nil) {
         self.insights = insights
         self.moon = moon
+        self.pass = pass
     }
 
     public static let empty = HandReview(insights: [], moon: nil)
-    public var isEmpty: Bool { insights.isEmpty && moon == nil }
+    public var isEmpty: Bool { insights.isEmpty && moon == nil && pass == nil }
 }
 
 extension Coach {
@@ -120,7 +123,8 @@ extension Coach {
         if let chance = moonChance, let moon, moon.points.contains(where: { $0.contains("\(chance.card) on trick \(chance.trick) ") }) {
             top.removeAll { $0.shootsMoon && $0.trickNumber == chance.trick && $0.better == chance.card }
         }
-        return HandReview(insights: top, moon: moon)
+        let pass = passReview(handStart: handStart, tricks: tricks, seat: seat, actual: actual)
+        return HandReview(insights: top, moon: moon, pass: pass)
     }
 
     /// The insights alone (see `reviewHand`).

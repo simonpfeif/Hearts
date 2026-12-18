@@ -73,6 +73,16 @@ struct HandSummaryView: View {
         }
     }
 
+    /// How a hand's points read at a glance: under 4 is a good hand (green), 4–8 is ordinary (grey),
+    /// more is a bad one (red). Negative (the J♦ bonus) counts as good.
+    static func deltaColor(_ delta: Int) -> Color {
+        switch delta {
+        case ..<4: .green
+        case 4...8: Theme.ink.opacity(0.45)
+        default: Theme.red
+        }
+    }
+
     private func row(seat: Int) -> some View {
         let player = game.players[seat]
         let delta = result.scoreDeltas[seat]
@@ -87,7 +97,7 @@ struct HandSummaryView: View {
             Spacer()
             Text(delta == 0 ? "—" : (delta > 0 ? "+\(delta)" : "\(delta)"))
                 .font(.rounded(15, .semibold))
-                .foregroundStyle(Theme.scoreYellow)
+                .foregroundStyle(Self.deltaColor(delta))
                 .frame(width: 44, alignment: .trailing)
             Text("\(game.state.scores[seat])")
                 .font(.rounded(20, .heavy))
@@ -180,6 +190,10 @@ struct CoachReview: View {
             if let moon = review.moon {
                 MoonReviewCard(moon: moon)
             }
+            if let pass = review.pass {
+                ReviewNoteCard(icon: "🔄", headline: pass.headline, points: pass.points, tint: Theme.diamondBlue)
+                    .accessibilityIdentifier("summary.pass")
+            }
             if review.isEmpty {
                 Text("Nicely played, no notes this hand.")
                     .font(.rounded(14, .medium))
@@ -221,11 +235,24 @@ struct MoonReviewCard: View {
     let moon: MoonReview
 
     var body: some View {
+        ReviewNoteCard(icon: "🌙", headline: moon.headline, points: moon.points, tint: .indigo)
+            .accessibilityIdentifier("summary.moon")
+    }
+}
+
+/// A headline with bullet points, tinted: the moon and pass sections of the coach review.
+struct ReviewNoteCard: View {
+    let icon: String
+    let headline: String
+    let points: [String]
+    let tint: Color
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("🌙 " + moon.headline)
+            Text(icon + " " + headline)
                 .font(.rounded(14, .bold))
                 .foregroundStyle(Theme.ink)
-            ForEach(moon.points, id: \.self) { point in
+            ForEach(points, id: \.self) { point in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("•")
                     Text(suitColored(point))
@@ -237,8 +264,7 @@ struct MoonReviewCard: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.indigo.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("summary.moon")
     }
 }
