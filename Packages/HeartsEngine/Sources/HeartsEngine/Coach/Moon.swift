@@ -61,10 +61,26 @@ public enum Moon {
         return shooter
     }
 
+    /// Why the trick in play ends `seat`'s moon shot whatever they do, or nil if it doesn't (yet).
+    /// It does when `seat` can't win it and a point card is in it, or every card they could play is one.
+    static func endsThisTrick(state: GameState, seat: Int) -> String? {
+        guard state.turn == seat, let trick = state.currentTrick, let lead = trick.leadSuit,
+              let winner = TrickMath.winningCard(trick) else { return nil }
+        let options = state.legalPlays(for: seat)
+        guard !options.contains(where: { $0.suit == lead && $0.rank > winner.rank }) else { return nil }
+        let points = trick.cards.filter(\.isPenalty).sorted { a, b in
+            a == .queenOfSpades || (b != .queenOfSpades && a.rank > b.rank)
+        }
+        if !points.isEmpty { return "you can't win this trick, and the \(listed(points)) \(points.count == 1 ? "is" : "are") in it" }
+        if options.allSatisfy(\.isPenalty) { return "you can't win this trick, and every card you could play is a point card" }
+        return nil
+    }
+
     /// Whether `seat` is far enough into a moon shot (or holds a strong enough hand) that the coach
     /// should weigh going for it. Cheap; the search decides whether it's actually worth it.
     public static func isWorthConsidering(state: GameState, seat: Int) -> Bool {
-        guard state.phase == .playing, isAlive(for: seat, tricks: state.completedTricks) else { return false }
+        guard state.phase == .playing, isAlive(for: seat, tricks: state.completedTricks),
+              endsThisTrick(state: state, seat: seat) == nil else { return false }
         let taken = penaltyTaken(state.completedTricks)[seat]
         if taken >= penaltyCardCount { return false } // already shot it: nothing left to decide
         if taken >= 2 { return true }

@@ -91,6 +91,11 @@ struct ViewRenderingTests {
         ])
         render(CoachReview(review: HandReview(insights: game.handReview.insights, moon: moon), players: game.players))
         render(MoonReviewCard(moon: moon))
+        // A row whose better card would have shot the moon shows the moon, not "−4 pts".
+        let moonRow = Insight(trickNumber: 3, played: Card(.five, .spades), better: Card(.king, .spades), pointsSaved: 4,
+                              reason: "If the others had played the same cards, you'd have shot the moon: 26 points to each of them instead of you.",
+                              shootsMoon: true)
+        render(CoachReview(review: HandReview(insights: [moonRow], moon: nil), players: game.players))
 
         game.coachEnabled = false
         await game.playToGameOver()
@@ -121,7 +126,13 @@ struct ViewRenderingTests {
 
     @Test func hintBubbleWithBullets() {
         render(HintBubble(hint: Hint(cards: [.queenOfSpades], reason: "Pass the Q♠.",
-                                     details: ["Q♠: with only 1 low spade to protect it, you could be forced to take it."])) {})
+                                     details: ["Q♠: with only 1 low spade to protect it, you could be forced to take it."]),
+                          rules: .standard) {})
+        render(HintBubble(hint: Hint(cards: [], reason: "Your hand is strong enough to shoot the moon.",
+                                     details: ["If anyone else takes a point card, the moon is off."]),
+                          rules: .standard) {})
+        render(MoonInfo(rules: .standard))
+        render(MoonInfo(rules: RuleSet(moonStyle: .subtractFromSelf)))
     }
 
     @Test func resultsPanelForEveryKindOfUpdate() {

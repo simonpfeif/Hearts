@@ -113,3 +113,23 @@ extension Suit {
         self = suit
     }
 }
+
+/// Tapping this link in a hint opens the "shooting the moon" explainer.
+let moonInfoURL = URL(string: "hearts-coach://moon")!
+
+/// Links the first mention of the moon in `text` and adds an ⓘ after it, so a player who doesn't know
+/// the term can tap for an explanation (instead of every moon hint spelling it out).
+func moonLinked(_ text: AttributedString) -> (text: AttributedString, linked: Bool) {
+    let phrases = ["shoot the moon", "Shooting the moon", "going for the moon", "Going for the moon",
+                   "go for the moon", "moon shot", "the moon"]
+    var result = text
+    for phrase in phrases {
+        guard let range = result.range(of: phrase) else { continue }
+        result[range].link = moonInfoURL
+        var info = AttributedString(" ⓘ")
+        info.link = moonInfoURL
+        result.insert(info, at: range.upperBound)
+        return (result, true)
+    }
+    return (result, false)
+}

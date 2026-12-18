@@ -136,10 +136,9 @@ struct MoonCoachTests {
         let (at, h) = try! #require(first)
         #expect(at.legalPlays(for: 0).contains(h.cards[0]))
         #expect(h.reason.contains("moon"), "\(h.reason)")
-        let payoff = style == .addToOthers
-            ? "If you take all 13 hearts and the Q♠, everyone else gets 26 points and you get none."
-            : "If you take all 13 hearts and the Q♠, you get −26 points."
-        #expect(h.details.contains(payoff), "\(h.details)")
+        // Reported: "It's very likely to work" and the 26-point explanation added nothing (the app
+        // explains the moon on tap), and they buried the useful bullet.
+        #expect(!h.details.contains { $0.contains("likely") || $0.contains("26") || $0.contains("chance") }, "\(h.details)")
         #expect(state.handHistory.last!.moonShooter == 0)
     }
 
@@ -185,6 +184,33 @@ struct MoonCoachTests {
             }
         }
         #expect(mentions * 20 <= decisions, "\(mentions) moon hints in \(decisions) ordinary decisions")
+    }
+
+    /// Reported (screenshot): the Q♠ was already in the trick and you had no spades, so the moon was
+    /// over, but the hint said "very unlikely". It should say it's off, and why.
+    @Test func moonEndedByTheTrickInPlayIsCalledOff() throws {
+        var state = deal([
+            "2c 3c 5d Jd Kd Ad 6h 7h 8h 9h Jh Kh Ah",
+            "4c 5c 6c Ac 2s 3s 4s 5s 6s 7s 8s 2d 3d",
+            "8c 9c 10c Jc 9s 10s Ks 4d 6d 7d 2h 3h 4h",
+            "Qc Kc 7c Js Qs As 8d 9d 10d Qd 5h 10h Qh",
+        ])
+        for (seat, card) in [(0, "2c"), (1, "Ac"), (2, "8c"), (3, "7c"), (1, "5s"), (2, "10s"), (3, "Qs")] {
+            try state.apply(.play(seat: seat, card: c(card)[0]))
+        }
+        #expect(state.turn == 0)
+        #expect(Moon.endsThisTrick(state: state, seat: 0) == "you can't win this trick, and the Q♠ is in it")
+        #expect(!Moon.isWorthConsidering(state: state, seat: 0))
+        let h = hint(state)
+        #expect(h.details.first == "The moon is off: you can't win this trick, and the Q♠ is in it.", "\(h.details)")
+        #expect(!h.details.contains { $0.contains("unlikely") || $0.contains("long shot") })
+    }
+
+    @Test func aTrickYouCanStillWinDoesNotEndTheMoon() throws {
+        var state = deal(monster)
+        try state.apply(.play(seat: 0, card: .twoOfClubs))
+        // You lead the 2♣; the trick is someone else's turn, so nothing to say for you.
+        #expect(Moon.endsThisTrick(state: state, seat: 0) == nil)
     }
 
     // MARK: - Stopping someone else's moon
@@ -261,9 +287,10 @@ struct MoonCoachTests {
             #expect(moon.headline == "Stopping Maya's moon")
             let stoppable = alternative(start: start, tricks: state.completedTricks) { $0.moonShooter == nil }
             if stoppable {
-                #expect(moon.points[0].hasPrefix("You could have stopped it: the "))
+                #expect(moon.points[0].hasPrefix("Playing the "))
+                #expect(moon.points[0].contains("could have stopped it. If the others had played the same cards, Maya wouldn't have taken every point."))
             } else {
-                #expect(moon.points[0] == "None of your cards could have stopped it this time.")
+                #expect(moon.points[0] == "Given how the others played, no single different card of yours would have stopped it.")
             }
         }
         #expect(checked >= 1)
@@ -287,6 +314,45 @@ struct MoonCoachTests {
             used[play.seat] += 1
         }
         return false
+    }
+
+    /// Reported: "a moon shot was within reach… would have let you take every point" spoke in absolutes,
+    /// and the row showed "−4 pts" when the real gain is 26 to everyone else. Moon claims are conditional,
+    /// a moon play is one lesson said once, and "best way out" never means the moon itself.
+    @Test func missedMoonClaimsAreHedgedAndSaidOnce() {
+        var seen = 0
+        for seed in UInt64(160)..<220 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            let start = state
+            playOut(&state, bots: [SolidBot(), SolidBot(), SolidBot(), SolidBot()], seed: seed)
+            let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+            let lines = review.moon?.points ?? []
+            for line in lines + review.insights.map(\.reason) {
+                #expect(!line.contains("would have let you"), "\(line)")
+                #expect(!line.contains("gotten you there"), "\(line)")
+                if line.contains("set up a moon shot") || line.contains("kept it alive") || line.contains("shot the moon:") {
+                    #expect(line.contains("If the others had played the same cards"), "\(line)")
+                    seen += 1
+                }
+            }
+            for insight in review.insights where insight.shootsMoon {
+                #expect(insight.reason.contains("26 points to each of them instead of you"))
+                // Said once: the moon section doesn't also name this play.
+                #expect(!lines.contains { $0.contains("\(insight.better) on trick \(insight.trickNumber) ") })
+            }
+            #expect(review.insights.filter(\.shootsMoon).count <= 1, "moon plays are one lesson")
+            if let wayOut = lines.first(where: { $0.hasPrefix("Your best way out") }) {
+                let moonPlays = review.insights.filter(\.shootsMoon)
+                #expect(!moonPlays.contains { wayOut.contains("\($0.better) on trick \($0.trickNumber) ") })
+            }
+        }
+        #expect(seen >= 2, "expected missed-moon notes in these deals (seeds 165, 168, 211)")
+    }
+
+    @Test func moonPayoffFollowsTheRules() {
+        #expect(Coach.moonPayoff(.standard) == "26 points to each of them instead of you")
+        #expect(Coach.moonPayoff(RuleSet(moonStyle: .subtractFromSelf)) == "−26 points for you")
     }
 
     /// Taking 13 of the 14 point cards gets "So close".

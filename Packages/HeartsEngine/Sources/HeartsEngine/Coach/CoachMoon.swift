@@ -20,22 +20,13 @@ extension Coach {
         let options = state.legalPlays(for: seat)
         let group = equivalents(of: pick.card, among: options, state: state)
 
-        // Odds in words, not numbers: against strong defenders the real chance runs lower than the
-        // playouts say, so a precise figure would promise too much.
+        // Kept short: the reason already says go for it (the app explains what the moon is on tap).
+        // Only a real gamble earns a word about the odds, in the reason itself. No figures: against
+        // strong defenders the real chance runs lower than the playouts say.
         var details: [String] = []
         let certain = pick.ownMoon >= 0.95
-        if certain {
-            details.append("It's all but certain to work.")
-        } else if pick.ownMoon >= 0.75 {
-            details.append("It's very likely to work.")
-        } else if pick.ownMoon >= 0.6 {
-            details.append("You have a good chance.")
-        } else {
-            details.append("It's a gamble, but it's worth more than playing it safe here.")
-        }
-        details.append(state.rules.moonStyle == .addToOthers
-            ? "If you take all 13 hearts and the Q♠, everyone else gets 26 points and you get none."
-            : "If you take all 13 hearts and the Q♠, you get −26 points.")
+        var reason = moonReason(pick.card, state: state, seat: seat)
+        if pick.ownMoon < 0.6 { reason += " It's a gamble, but worth it here." }
         if group.count > 1 {
             let others = group.filter { $0 != pick.card }
             details.append("The \(listed(others)) \(others.count == 1 ? "works" : "work") exactly the same.")
@@ -43,8 +34,7 @@ extension Coach {
         if !certain {
             details.append("If anyone else takes a point card, the moon is off. Then switch back to avoiding points.")
         }
-        return Hint(cards: [pick.card] + group.filter { $0 != pick.card },
-                    reason: moonReason(pick.card, state: state, seat: seat), details: details)
+        return Hint(cards: [pick.card] + group.filter { $0 != pick.card }, reason: reason, details: details)
     }
 
     /// Why `card` is the right moon play, in one or two sentences.
@@ -78,8 +68,7 @@ extension Coach {
     /// When the moon is on your mind but not worth it: say so, and why. That's once you've been
     /// collecting points, or when your hand looks like a moon hand and the hint throws away a point card.
     static func moonDoubts(_ moon: SearchAnalysis, state: GameState, seat: Int, pick: Card) -> [String] {
-        let collecting = Moon.penaltyTaken(state.completedTricks)[seat] >= 3
-        guard collecting || (Moon.looksMoonish(state.hands[seat]) && pick.isPenalty) else { return [] }
+        guard moonOnYourMind(state: state, seat: seat, pick: pick) else { return [] }
         let share = moon.cards.map(\.ownMoon).max() ?? 0
         var text: String
         if share < 0.1 {
@@ -96,6 +85,20 @@ extension Coach {
             text += " The \(listed(Array(missing))) \(missing.count == 1 ? "is" : "are") still out."
         }
         return [text]
+    }
+
+    /// You've been collecting points, or hold a moon-looking hand and are told to throw a point card away.
+    static func moonOnYourMind(state: GameState, seat: Int, pick: Card) -> Bool {
+        Moon.penaltyTaken(state.completedTricks)[seat] >= 3 || (Moon.looksMoonish(state.hands[seat]) && pick.isPenalty)
+    }
+
+    /// When this very trick ends the moon for you (a point card in it you can't win), say so plainly
+    /// rather than "very unlikely".
+    static func moonEndsThisTrick(state: GameState, seat: Int, pick: Card) -> [String] {
+        guard Moon.isAlive(for: seat, tricks: state.completedTricks),
+              let reason = Moon.endsThisTrick(state: state, seat: seat),
+              moonOnYourMind(state: state, seat: seat, pick: pick) else { return [] }
+        return ["The moon is off: \(reason)."]
     }
 
     /// Right after your moon shot ends: say so, so you switch back to avoiding points.

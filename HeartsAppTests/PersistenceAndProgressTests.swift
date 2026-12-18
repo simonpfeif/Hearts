@@ -301,3 +301,28 @@ struct EnvironmentTests {
         #expect(Card.queenOfSpades.testID == "Q-spades")
     }
 }
+
+@Suite struct MoonLinkTests {
+    @Test func linksTheFirstMoonMentionOnce() {
+        let (text, linked) = moonLinked(AttributedString("Your hand is strong enough to shoot the moon. Go for the moon!"))
+        #expect(linked)
+        #expect(String(text.characters) == "Your hand is strong enough to shoot the moon ⓘ. Go for the moon!")
+        let links = text.runs.compactMap(\.link)
+        #expect(!links.isEmpty && links.allSatisfy { $0 == moonInfoURL })
+        let linkedText = text.runs.filter { $0.link != nil }.map { String(text[$0.range].characters) }.joined()
+        #expect(linkedText == "shoot the moon ⓘ")
+    }
+
+    @Test func leavesOtherTextAlone() {
+        let (text, linked) = moonLinked(AttributedString("Lead the 4♠ to flush out the Q♠."))
+        #expect(!linked)
+        #expect(text.runs.allSatisfy { $0.link == nil })
+    }
+
+    @Test func keepsSuitColorsAroundTheLink() {
+        let (text, _) = moonLinked(suitColored("Shooting the moon is off: the Q♠ is in this trick."))
+        #expect(String(text.characters).hasPrefix("Shooting the moon ⓘ is off"))
+        let queen = text.runs.first { String(text[$0.range].characters) == "Q♠" }
+        #expect(queen?.foregroundColor != nil)
+    }
+}

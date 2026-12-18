@@ -168,8 +168,27 @@ final class GameController {
     // Read every input before combining them: `&&` short-circuits, and a SwiftUI view only
     // re-renders for properties it actually read, so a skipped read leaves the hand stale.
     var isMyTurn: Bool {
-        let turn = state.turn, busy = isBusy
-        return turn == Self.you && !busy
+        // Read every input first: a short-circuit would leave the view not tracking the rest.
+        let turn = state.turn, busy = isBusy, waiting = awaitingHoldStart
+        return turn == Self.you && !busy && !waiting
+    }
+
+    /// A no-pass hand waits for you to start it, the way a passing hand waits for your pass,
+    /// so play doesn't begin the instant the cards land.
+    private(set) var awaitingHoldStart = false
+
+    /// Start a no-pass hand.
+    func startRound() {
+        guard awaitingHoldStart else { return }
+        withAnimation(Theme.snappy) { awaitingHoldStart = false }
+        Haptics.tap()
+        launch { await self.runCPUs() }
+    }
+
+    /// True for a no-pass hand that hasn't started (not when an autopilot is playing for you).
+    private var isUnstartedHoldHand: Bool {
+        state.phase == .playing && state.passDirection == .hold && state.completedTricks.isEmpty
+            && state.currentTrick?.plays.isEmpty == true && (autopilot == nil || autopilotPassOnly)
     }
     var isPassing: Bool {
         let phase = state.phase, passed = state.passes[Self.you] != nil, busy = isBusy
@@ -183,7 +202,8 @@ final class GameController {
     /// Cards to grey out in your hand. On your turn: anything illegal. Off-turn on the first trick:
     /// everything but the 2♣ if you hold it, otherwise hearts and the Q♠ ("no blood on the first trick").
     var dimmedCards: Set<Card> {
-        guard greyOutUnplayable, state.phase == .playing else { return [] }
+        let waiting = awaitingHoldStart
+        guard greyOutUnplayable, state.phase == .playing, !waiting else { return [] }
         let hand = Set(myHand)
         if isMyTurn { return hand.subtracting(legalCards) }
         guard state.isFirstTrick else { return [] }
@@ -227,7 +247,9 @@ final class GameController {
         case .passing:
             isPassing ? "Pick 3 cards to pass \(state.passDirection.rawValue)" : "Passing…"
         case .playing:
-            if let passBanner {
+            if awaitingHoldStart {
+                "No passing this round"
+            } else if let passBanner {
                 passBanner
             } else if let held = heldTrick, let winner = held.winner {
                 winner == Self.you ? "You take the trick · tap to continue"
@@ -322,6 +344,9 @@ final class GameController {
             confirmPass()
             return
         }
+        // Also when resuming a saved no-pass hand nobody has played in yet.
+        awaitingHoldStart = isUnstartedHoldHand
+        if awaitingHoldStart { return }
         launch { await self.runCPUs() }
     }
 
@@ -412,6 +437,16 @@ final class GameController {
     func requestHint() {
         guard canAskForHint else { return }
         if hint != nil { withAnimation(Theme.snappy) { hint = nil }; return } // tap again to dismiss
+        #if DEBUG
+        // UI tests: a fixed moon hint, since a real one needs a rare deal (`-demoMoonHint`).
+        if AppEnvironment.arguments.contains("-demoMoonHint") {
+            withAnimation(Theme.bouncy) {
+                hint = Hint(cards: [], reason: "Your hand is strong enough to shoot the moon. Lead the 9♠ now, while everyone still has spades and can't throw points on it.",
+                            details: ["If anyone else takes a point card, the moon is off. Then switch back to avoiding points."])
+            }
+            return
+        }
+        #endif
         isFetchingHint = true
         let snapshot = state
         let names = players.map(\.name)
@@ -460,9 +495,11 @@ final class GameController {
             showHandSummary = false
             try? state.startNextHand()
             recentlyReceived = []
+            awaitingHoldStart = isUnstartedHoldHand
         }
         submitBotPasses()
         persist()
+        if awaitingHoldStart { return }
         launch { await self.runCPUs() }
     }
 
@@ -478,7 +515,7 @@ final class GameController {
 
     /// Lets the CPUs take turns until it's the human's move or the hand ends.
     private func runCPUs() async {
-        guard !isBusy else { return }
+        guard !isBusy, !awaitingHoldStart else { return }
         while state.phase == .playing, let turn = state.turn {
             if turn == Self.you, let autopilot, !autopilotPassOnly {
                 await pause(cpuDelay)

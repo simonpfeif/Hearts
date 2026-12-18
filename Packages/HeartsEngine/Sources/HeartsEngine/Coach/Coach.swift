@@ -45,13 +45,17 @@ public struct Insight: Hashable, Sendable, Identifiable {
     /// Points you'd have saved by the end of the hand, playing it out the same way.
     public let pointsSaved: Int
     public let reason: String
+    /// The better card would have shot the moon. Then `pointsSaved` (your own points) undersells it:
+    /// the real gain is the 26 points everyone else takes, so show the moon, not the number.
+    public let shootsMoon: Bool
 
-    public init(trickNumber: Int, played: Card, better: Card, pointsSaved: Int, reason: String) {
+    public init(trickNumber: Int, played: Card, better: Card, pointsSaved: Int, reason: String, shootsMoon: Bool = false) {
         self.trickNumber = trickNumber
         self.played = played
         self.better = better
         self.pointsSaved = pointsSaved
         self.reason = reason
+        self.shootsMoon = shootsMoon
     }
 }
 
@@ -93,6 +97,7 @@ public enum Coach {
 
         let reason = reasonFor(pick, principles: principles)
         var details: [String] = moonOver(state: state, seat: seat, names: names)
+            + moonEndsThisTrick(state: state, seat: seat, pick: pick.card)
         if let moonLine { details += moonDoubts(moonLine, state: state, seat: seat, pick: pick.card) }
         if group.count > 1 {
             let others = group.filter { $0 != pick.card }

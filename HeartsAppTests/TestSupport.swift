@@ -85,6 +85,7 @@ extension GameController {
         while state.phase == .playing, guardrail < 60 {
             guardrail += 1
             if isPassing { await passThree(); continue }
+            if awaitingHoldStart { startRound(); await settle(); continue }
             guard isMyTurn, let card = legalCards.min() else { await settle(); continue }
             play(card)
             await settle()

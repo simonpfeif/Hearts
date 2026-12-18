@@ -194,9 +194,11 @@ struct CoachReview: View {
                                 .foregroundStyle(Theme.suitColor(insight.better.suit))
                             Text(suitColored("instead of \(insight.played.description)"))
                             Spacer(minLength: 0)
-                            Text("−" + points(insight.pointsSaved))
+                            // A missed moon shot isn't about your own few points (it's 26 to everyone else),
+                            // so it gets the moon, not a misleading "−4 pts".
+                            Text(insight.shootsMoon ? "🌙 Moon" : "−" + points(insight.pointsSaved))
                                 .font(.rounded(13, .heavy))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(insight.shootsMoon ? Color.indigo : .green)
                         }
                         .font(.rounded(14, .medium))
                         .foregroundStyle(Theme.ink)

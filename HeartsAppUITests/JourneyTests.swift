@@ -13,9 +13,9 @@ final class JourneyTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(seed: Int = 4, keepState: Bool = false) {
+    private func launch(seed: Int = 4, keepState: Bool = false, extra: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-uitest", "-seed", "\(seed)"] + (keepState ? ["-keepState"] : [])
+        app.launchArguments = ["-uitest", "-seed", "\(seed)"] + (keepState ? ["-keepState"] : []) + extra
         app.launch()
     }
 
@@ -220,6 +220,25 @@ final class JourneyTests: XCTestCase {
                 XCTAssertEqual(now.minY, frame.minY, accuracy: 1, "\(id) moved up or down")
             }
         }
+    }
+
+    /// The moon wording in a hint is a link with an ⓘ: tapping it explains the moon without closing the hint.
+    func testMoonHintExplainsTheMoonOnTap() {
+        launch(extra: ["-demoMoonHint"])
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+        let hint = waitFor(element("table.hint"))
+        expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: hint)
+        waitForExpectations(timeout: 5)
+        hint.tap()
+        let bubble = waitFor(element("table.hintBubble"))
+        let link = bubble.links.firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "the moon wording should be a link")
+        XCTAssertTrue(link.label.contains("moon"), link.label)
+        link.tap()
+        let info = waitFor(element("moonInfo"))
+        XCTAssertTrue(info.label.contains("all 13 hearts and the Q♠"), info.label)
+        XCTAssertTrue(bubble.exists, "tapping the link must not close the hint")
     }
 
     func testSettingsArePersisted() {

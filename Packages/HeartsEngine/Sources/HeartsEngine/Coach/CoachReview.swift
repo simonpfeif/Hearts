@@ -85,7 +85,8 @@ extension Coach {
                             insights.append(Insight(
                                 trickNumber: index + 1, played: play.card, better: best.card,
                                 pointsSaved: mine - best.result.scoreDeltas[seat],
-                                reason: [why, outcome].compactMap { $0 }.joined(separator: " ")))
+                                reason: [why, outcome].compactMap { $0 }.joined(separator: " "),
+                                shootsMoon: best.result.moonShooter == seat))
                         }
                     }
                 }
@@ -95,16 +96,31 @@ extension Coach {
         }
         // One note per lesson: the same better card at several tricks (keeping the Q♠ three times running)
         // is one idea; keep its biggest (then earliest) instance.
-        var lessons: [Card: Insight] = [:]
+        // Every card that would have led to a moon shot is the same lesson too: keep the earliest.
+        var lessons: [String: Insight] = [:]
         for insight in insights {
-            if let seen = lessons[insight.better], seen.pointsSaved >= insight.pointsSaved { continue }
-            lessons[insight.better] = insight
+            if insight.shootsMoon {
+                if let seen = lessons["moon"], seen.trickNumber <= insight.trickNumber { continue }
+                lessons["moon"] = insight
+                continue
+            }
+            let key = insight.better.description
+            if let seen = lessons[key], seen.pointsSaved >= insight.pointsSaved { continue }
+            lessons[key] = insight
         }
-        let top = lessons.values.sorted { $0.pointsSaved != $1.pointsSaved ? $0.pointsSaved > $1.pointsSaved : $0.trickNumber < $1.trickNumber }
-            .prefix(limit).sorted { $0.trickNumber < $1.trickNumber }
+        // The moon section and the rows name the same moon play.
+        if let moonLesson = lessons["moon"] { moonChance = (moonLesson.trickNumber, moonLesson.better) }
+        // A missed moon shot counts as its real size (26 to everyone else), not the few points you took.
+        func weight(_ insight: Insight) -> Int { insight.shootsMoon ? max(26, insight.pointsSaved) : insight.pointsSaved }
+        var top = Array(lessons.values.sorted { weight($0) != weight($1) ? weight($0) > weight($1) : $0.trickNumber < $1.trickNumber }
+            .prefix(limit).sorted { $0.trickNumber < $1.trickNumber })
         let moon = moonReview(seat: seat, names: names, handStart: handStart, tricks: tricks, actual: actual,
-                              signals: signals, chance: moonChance, stopper: moonStopper, insights: Array(top))
-        return HandReview(insights: Array(top), moon: moon)
+                              signals: signals, chance: moonChance, stopper: moonStopper, insights: top)
+        // Said once: if the moon section names this card and trick, drop the matching row.
+        if let chance = moonChance, let moon, moon.points.contains(where: { $0.contains("\(chance.card) on trick \(chance.trick) ") }) {
+            top.removeAll { $0.shootsMoon && $0.trickNumber == chance.trick && $0.better == chance.card }
+        }
+        return HandReview(insights: top, moon: moon)
     }
 
     /// The insights alone (see `reviewHand`).
@@ -132,14 +148,20 @@ extension Coach {
         }
     }
 
+    /// What a moon shot of yours is worth, in words.
+    static func moonPayoff(_ rules: RuleSet) -> String {
+        rules.moonStyle == .addToOthers ? "26 points to each of them instead of you" : "−26 points for you"
+    }
+
     /// What the better card would have changed, in plain words.
     static func outcomeText(actual: (result: HandResult, tricks: [Trick]), alternative: (result: HandResult, tricks: [Trick]),
                             seat: Int, names: [String], rules: RuleSet) -> String {
+        // Moon claims depend on everyone else playing the same cards; say so rather than promise it.
         if alternative.result.moonShooter == seat, actual.result.moonShooter != seat {
-            return "You'd have shot the moon."
+            return "If the others had played the same cards, you'd have shot the moon: \(moonPayoff(rules))."
         }
         if let shooter = actual.result.moonShooter, shooter != seat, alternative.result.moonShooter == nil {
-            return "That would have stopped \(names[shooter])'s moon shot."
+            return "If the others had played the same cards, that would have stopped \(names[shooter])'s moon shot."
         }
         func taken(_ tricks: [Trick]) -> [Card] { tricks.filter { $0.winner == seat }.flatMap(\.cards) }
         let had = taken(actual.tricks), would = taken(alternative.tricks)
@@ -213,9 +235,9 @@ extension Coach {
             let who = names[shooter]
             var lines: [String] = []
             if let stopper {
-                lines.append("You could have stopped it: the \(stopper.card) on trick \(stopper.trick) would have kept a point away from \(who).")
+                lines.append("Playing the \(stopper.card) on trick \(stopper.trick) could have stopped it. If the others had played the same cards, \(who) wouldn't have taken every point.")
             } else {
-                lines.append("None of your cards could have stopped it this time.")
+                lines.append("Given how the others played, no single different card of yours would have stopped it.")
             }
             lines.append("When one player has taken every point, take a trick with a point in it, or throw a heart on someone else's trick. One point ends the moon shot.")
             return MoonReview(headline: "Stopping \(who)'s moon", points: lines)
@@ -230,7 +252,7 @@ extension Coach {
         guard attempted || taken >= 13 else {
             if let chance {
                 return MoonReview(headline: "A moon shot was within reach", points: [
-                    "Playing the \(chance.card) on trick \(chance.trick) would have let you take every point.",
+                    "Playing the \(chance.card) on trick \(chance.trick) could have set up a moon shot. If the others had played the same cards, you'd have taken every point: \(moonPayoff(handStart.rules)).",
                 ])
             }
             return nil
@@ -254,7 +276,7 @@ extension Coach {
             lines.append("Moon shots usually need the top hearts, and you didn't have the \(listed(Array(missing.prefix(2)))).")
         }
         if let chance {
-            lines.append("The \(chance.card) on trick \(chance.trick) would have kept it alive and gotten you there.")
+            lines.append("The \(chance.card) on trick \(chance.trick) could have kept it alive. If the others had played the same cards, you'd have made it.")
         }
         if !signals.grabsAfterStop.isEmpty {
             let list = signals.grabsAfterStop.map(String.init)
@@ -262,7 +284,9 @@ extension Coach {
             lines.append("Once the moon was off, you still won points you could have avoided (\(tricksText)). Switch to ducking as soon as someone else takes a point.")
         }
         lines.append("You ended up with \(Self.points(actual.scoreDeltas[seat])).")
-        if !(tookQueen && !signals.keptQueen.isEmpty), let best = insights.max(by: { $0.pointsSaved < $1.pointsSaved }) {
+        // A way to cut your losses, not the moon shot itself (that's said above).
+        if !(tookQueen && !signals.keptQueen.isEmpty),
+           let best = insights.filter({ !$0.shootsMoon }).max(by: { $0.pointsSaved < $1.pointsSaved }) {
             lines.append("Your best way out: the \(best.better) on trick \(best.trickNumber) would have saved \(Self.points(best.pointsSaved)).")
         }
         let headline = taken == 13 ? "So close to the moon!" : "Your moon shot fell short"

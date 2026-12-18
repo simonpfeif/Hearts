@@ -341,6 +341,67 @@ struct GameControllerTests {
         #expect(game.turnAnnouncement == "Your turn")
     }
 
+    // MARK: - No-pass hands
+
+    /// Plays hands until the fourth (a no-pass hand) has been dealt.
+    private func gameAtNoPassHand() async -> GameController {
+        let game = makeGame()
+        game.start()
+        await game.settle()
+        while game.state.handNumber < 3 {
+            if game.isPassing { await game.passThree() }
+            await game.playOutHand()
+            game.nextHand()
+            await game.settle()
+        }
+        return game
+    }
+
+    /// Reported: a no-pass hand started abruptly. It now waits, like a passing hand, until you tap Start round.
+    @Test func noPassHandWaitsForYouToStart() async {
+        let game = await gameAtNoPassHand()
+        #expect(game.state.passDirection == .hold)
+        #expect(game.awaitingHoldStart)
+        #expect(game.statusText == "No passing this round")
+        // Nobody plays, not even a CPU holding the 2♣, and nothing is greyed out or playable yet.
+        #expect(game.state.currentTrick?.plays.isEmpty == true)
+        #expect(!game.isMyTurn)
+        #expect(game.dimmedCards.isEmpty)
+        #expect(!game.canAskForHint)
+        let card = game.myHand[0]
+        game.play(card)
+        await game.settle()
+        #expect(game.myHand.contains(card), "a card tap doesn't skip the prompt")
+
+        game.startRound()
+        await game.settle()
+        #expect(!game.awaitingHoldStart)
+        if game.state.hands[0].contains(.twoOfClubs) {
+            #expect(game.mustLeadTwoOfClubs)
+        } else {
+            #expect(game.state.currentTrick?.plays.isEmpty == false || game.state.completedTricks.count > 0)
+        }
+    }
+
+    @Test func resumingAnUnstartedNoPassHandShowsThePromptAgain() async {
+        let saved = await gameAtNoPassHand().state
+        let game = makeGame()
+        game.setStateForTesting(saved)
+        game.start()
+        await game.settle()
+        #expect(game.awaitingHoldStart)
+        #expect(game.state.currentTrick?.plays.isEmpty == true)
+    }
+
+    @Test func passingHandsDontShowTheNoPassPrompt() async {
+        let game = makeGame()
+        game.start()
+        await game.settle()
+        #expect(game.state.passDirection == .left)
+        #expect(!game.awaitingHoldStart)
+        #expect(game.isPassing)
+    }
+
     // MARK: - Big moments
 
     /// You hold only penalty cards, so even on the first trick you may play the Q♠ or a heart.

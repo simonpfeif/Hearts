@@ -32,7 +32,7 @@ struct TableView: View {
                 .padding(.horizontal, 8)
                 Spacer(minLength: 0)
                 if let hint = game.hint {
-                    HintBubble(hint: hint) { game.requestHint() }
+                    HintBubble(hint: hint, rules: game.state.rules) { game.requestHint() }
                         .padding(.horizontal, 20)
                         .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
                 }
@@ -131,7 +131,20 @@ struct TableView: View {
     }
 
     @ViewBuilder private var statusArea: some View {
-        if game.isPassing {
+        if game.awaitingHoldStart {
+            // In place of the pass prompt on a no-pass hand, so the hand doesn't start abruptly.
+            VStack(spacing: 10) {
+                Label("No passing this round", systemImage: "hand.raised.fill")
+                    .font(.rounded(15, .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .accessibilityIdentifier("table.status")
+                Button("Start round") { game.startRound() }
+                    .buttonStyle(PillButtonStyle(color: Theme.red))
+                    .accessibilityIdentifier("table.startRound")
+                    .padding(.horizontal, 80)
+            }
+            .transition(.scale.combined(with: .opacity))
+        } else if game.isPassing {
             Button {
                 game.confirmPass()
             } label: {
@@ -486,26 +499,43 @@ struct HintButton: View {
 
 struct HintBubble: View {
     let hint: Hint
+    let rules: RuleSet
     var onDismiss: () -> Void
+    @State private var showMoonInfo = false
+
+    /// The reason and bullets, with the first mention of the moon linked to its explainer.
+    private var texts: (reason: AttributedString, details: [AttributedString]) {
+        var linked = false
+        func link(_ text: String) -> AttributedString {
+            guard !linked else { return suitColored(text) }
+            let result = moonLinked(suitColored(text))
+            linked = result.linked
+            return result.text
+        }
+        let reason = link(hint.reason)
+        return (reason, hint.details.map(link))
+    }
 
     var body: some View {
+        let texts = texts
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "lightbulb.fill")
                 .foregroundStyle(Theme.gold)
                 .font(.rounded(16, .bold))
             VStack(alignment: .leading, spacing: 6) {
-                Text(suitColored(hint.reason))
+                Text(texts.reason)
                     .font(.rounded(15, .semibold))
-                ForEach(hint.details, id: \.self) { point in
+                ForEach(Array(texts.details.enumerated()), id: \.offset) { _, point in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("•")
-                        Text(suitColored(point))
+                        Text(point)
                     }
                     .font(.rounded(14, .medium))
                     .foregroundStyle(Theme.ink.opacity(0.85))
                 }
             }
             .foregroundStyle(Theme.ink)
+            .tint(.indigo)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -513,8 +543,41 @@ struct HintBubble: View {
         .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
         .onTapGesture(perform: onDismiss)
-        .accessibilityElement(children: .combine)
+        .environment(\.openURL, OpenURLAction { url in
+            guard url == moonInfoURL else { return .systemAction }
+            showMoonInfo = true
+            return .handled
+        })
+        .popover(isPresented: $showMoonInfo) {
+            MoonInfo(rules: rules)
+                .presentationCompactAdaptation(.popover)
+        }
+        // .contain, not .combine: the moon link must stay reachable (VoiceOver and UI tests).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("table.hintBubble")
+    }
+}
+
+/// What shooting the moon is, for players who haven't met it (opened from the ⓘ in a hint).
+struct MoonInfo: View {
+    let rules: RuleSet
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("🌙 Shooting the moon")
+                .font(.rounded(16, .bold))
+            Text(suitColored(rules.moonStyle == .addToOthers
+                ? "Take all 13 hearts and the Q♠ in one hand. Instead of you getting 26 points, everyone else does."
+                : "Take all 13 hearts and the Q♠ in one hand. Instead of getting 26 points, you get −26."))
+            Text("It's all or nothing: if anyone else takes even one heart or the Q♠, it's off, and you keep the points you took.")
+        }
+        .font(.rounded(14, .medium))
+        .foregroundStyle(Theme.ink)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16)
+        .frame(width: 300, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("moonInfo")
     }
 }
 
