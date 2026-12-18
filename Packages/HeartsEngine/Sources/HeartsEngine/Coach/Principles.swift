@@ -3,6 +3,9 @@
 /// player would use. They never override a card the search clearly prefers.
 public enum PrincipleKind: String, Sendable, CaseIterable {
     case stopTheMoon
+    case spoilTheMoon
+    case dontFeedTheMoon
+    case leadToStopMoon
     case queenOnHigherSpade
     case dumpQueen
     case fishForQueen
@@ -26,7 +29,8 @@ public enum PrincipleKind: String, Sendable, CaseIterable {
         case .cashSafeHighCard: "playing a high card while everyone can still follow suit"
         case .dumpQueen: "dumping the Q♠"
         case .dumpHighSpade: "throwing away a high spade"
-        case .stopTheMoon: "stopping the moon shot"
+        case .stopTheMoon, .spoilTheMoon, .leadToStopMoon: "stopping the moon shot"
+        case .dontFeedTheMoon: "keeping your points away from the moon shooter"
         default: nil
         }
     }
@@ -77,6 +81,15 @@ public enum Principles {
         let voidSuits = Set(opponents.flatMap { tracker.voids[$0] })
         func voidOwners(_ suit: Suit) -> String {
             opponents.filter { tracker.voids[$0].contains(suit) }.map { names[$0] }.joined(separator: " and ")
+        }
+
+        // Stop a moon shot: a heart nobody can beat takes a point away from the shooter.
+        if let shooter = Moon.threat(state: state, against: me),
+           let heart = options.filter({ $0.suit == .hearts && MoonPolicy.isBoss($0, state: state, seat: me) })
+            .max(by: { $0.rank < $1.rank }) {
+            found.append(Principle(kind: .leadToStopMoon, cards: [heart], priority: 100) { card in
+                "\(names[shooter]) has taken every point so far and may be going for the moon. Lead the \(card): nobody can beat it, so you take a heart and stop them."
+            })
         }
 
         // Leading a suit someone can't follow lets them dump points (or the Q♠) on you.
@@ -151,12 +164,43 @@ public enum Principles {
         let points = trick.points(rules: state.rules)
         let byRank: (Card, Card) -> Bool = { $0.rank < $1.rank }
 
-        if let shooter = SharpBot.moonThreat(tracker), winnerSeat == shooter, options[0].suit == lead {
-            let stealers = Set(options.filter { $0.rank > winner.rank })
-            if !stealers.isEmpty {
-                found.append(Principle(kind: .stopTheMoon, cards: stealers, priority: 100) { card in
-                    "\(names[shooter]) is going for the moon. Take this trick with the \(card) to stop them."
-                })
+        if let shooter = Moon.threat(state: state, against: tracker.seat) {
+            let going = "\(names[shooter]) has taken every point so far and may be going for the moon."
+            let cost = state.rules.moonStyle == .addToOthers
+                ? "It costs you a few points but saves you 26."
+                : "It costs you a few points, but a moon shot would take 26 off their score."
+            let penalties = trick.cards.filter(\.isPenalty)
+            if winnerSeat == shooter, options[0].suit == lead, !penalties.isEmpty {
+                // Taking a trick with a point in it ends the moon shot.
+                let stealers = Set(options.filter { $0.rank > winner.rank })
+                if !stealers.isEmpty {
+                    found.append(Principle(kind: .stopTheMoon, cards: stealers, priority: 100) { card in
+                        "\(going) Take this trick with the \(card) to stop them. \(cost)"
+                    })
+                }
+            }
+            if options[0].suit != lead {
+                let shooterPlayed = trick.plays.contains { $0.seat == shooter }
+                let pointCards = Set(options.filter(\.isPenalty))
+                if winnerSeat == shooter || !shooterPlayed {
+                    // Don't feed the shooter: a heart or the Q♠ on their trick helps them.
+                    if !pointCards.isEmpty, pointCards.count < options.count {
+                        found.append(Principle(kind: .dontFeedTheMoon, cards: pointCards, priority: -80) { _ in
+                            "\(going) Don't give them points."
+                        })
+                        if let high = options.filter({ !$0.isPenalty }).max(by: byRank) {
+                            let target = winnerSeat == shooter ? "on their trick" : "while they can still win this trick"
+                            found.append(Principle(kind: .dontFeedTheMoon, cards: [high], priority: 92) { card in
+                                "\(going) Don't throw them a point card \(target). Get rid of the \(card) instead."
+                            })
+                        }
+                    }
+                } else if !pointCards.isEmpty {
+                    // The shooter has played and isn't winning: one point to someone else ends the moon.
+                    found.append(Principle(kind: .spoilTheMoon, cards: pointCards, priority: 100) { card in
+                        "\(going) Throw the \(card) on \(names[winnerSeat])'s trick: once someone else takes a point, \(names[shooter]) can't shoot the moon."
+                    })
+                }
             }
         }
 

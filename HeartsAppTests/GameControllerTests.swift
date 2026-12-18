@@ -388,6 +388,40 @@ struct GameControllerTests {
         #expect(game.shakes == shakes) // only the queen shakes the table
     }
 
+    /// Reported: when the first heart finished the trick, the moment hid the trick and the pickup felt
+    /// rushed. Everything waits: the card lands, the moment plays and fades, a calm beat, and only then
+    /// the trick's full pause before it's swept away.
+    @Test func momentPausesTheGameAndLeavesTheTrickToRead() async {
+        let game = onlyPenaltyCards() // seat 1 leads, so your heart is the trick's last card
+        game.start()
+        await game.settle()
+        #expect(game.state.currentTrick?.plays.count == 3)
+        let before = game.pauseLog.count
+        game.play(Card(.two, .hearts))
+        await game.settle()
+        #expect(game.lastMoment == .heartsBroken(by: 0))
+        let pacing = Array(game.pauseLog.dropFirst(before).prefix(5))
+        #expect(pacing == [GameController.momentLead, GameController.momentDuration, GameController.momentFade,
+                           GameController.momentSettle, game.trickPause])
+        #expect(game.moment == nil)
+    }
+
+    /// The same calm beat after a moment mid-trick, before the next player's card.
+    @Test func momentMidTrickWaitsBeforeTheNextCard() async {
+        let mine = cards("Qs 2h 3h 4h 5h 6h 7h 8h 9h 10h Jh Qh Kh")
+        let game = makeGame()
+        game.setStateForTesting(position(deal(you: mine, twoOfClubsSeat: 2))) // you play third
+        game.start()
+        await game.settle()
+        #expect(game.state.currentTrick?.plays.count == 2)
+        let before = game.pauseLog.count
+        game.play(Card(.two, .hearts))
+        await game.settle()
+        let pacing = Array(game.pauseLog.dropFirst(before).prefix(5))
+        #expect(pacing == [GameController.momentLead, GameController.momentDuration, GameController.momentFade,
+                           GameController.momentSettle, game.cpuDelay])
+    }
+
     /// Reported: with "Q♠ breaks hearts", the queen often comes first and the first heart got no moment.
     @Test func firstHeartGetsItsMomentEvenAfterTheQueenBrokeHearts() async {
         let game = onlyPenaltyCards()

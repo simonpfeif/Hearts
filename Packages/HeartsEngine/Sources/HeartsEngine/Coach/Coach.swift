@@ -45,6 +45,14 @@ public struct Insight: Hashable, Sendable, Identifiable {
     /// Points you'd have saved by the end of the hand, playing it out the same way.
     public let pointsSaved: Int
     public let reason: String
+
+    public init(trickNumber: Int, played: Card, better: Card, pointsSaved: Int, reason: String) {
+        self.trickNumber = trickNumber
+        self.played = played
+        self.better = better
+        self.pointsSaved = pointsSaved
+        self.reason = reason
+    }
 }
 
 /// The coach: live hints from the search, settled and explained by named principles of good play,
@@ -62,8 +70,19 @@ public enum Coach {
         guard !options.isEmpty else { return nil }
         if options.count == 1 { return Hint(cards: options, reason: "It's your only legal card.") }
 
-        let analysis = search.analyze(state: state, seat: seat, rng: &rng)
+        // Same deals for the normal and the moon line, so the two compare fairly.
+        var moonRNG = rng
+        // If an opponent may be shooting the moon, play them out as a shooter so stopping them is valued.
+        let threat = Moon.threat(state: state, against: seat)
+        let analysis = search.analyze(state: state, seat: seat, rng: &rng, shooter: threat)
         let principles = Principles.detect(state: state, seat: seat, names: names)
+
+        var moonLine: SearchAnalysis?
+        if Moon.isWorthConsidering(state: state, seat: seat) {
+            let moon = search.analyze(state: state, seat: seat, rng: &moonRNG, shooter: seat)
+            if let hint = moonHint(moon, normal: analysis, state: state, seat: seat) { return hint }
+            moonLine = moon
+        }
         let close = analysis.closeToBest()
         // Highest principle score first; the search's value breaks remaining ties.
         let pick = close.max { a, b in
@@ -73,7 +92,8 @@ public enum Coach {
         let group = equivalents(of: pick.card, among: options, state: state)
 
         let reason = reasonFor(pick, principles: principles)
-        var details: [String] = []
+        var details: [String] = moonOver(state: state, seat: seat, names: names)
+        if let moonLine { details += moonDoubts(moonLine, state: state, seat: seat, pick: pick.card) }
         if group.count > 1 {
             let others = group.filter { $0 != pick.card }
             details.append("The \(listed(others)) \(others.count == 1 ? "works" : "work") exactly the same.")
@@ -175,41 +195,5 @@ public enum Coach {
             return principle.reason(for: card)
         }
         return "The \(card) would have worked out better over the rest of the hand."
-    }
-
-    // MARK: Post-hand review
-
-    /// Replays a finished hand from `handStart` (the state before the first card) and finds your
-    /// plays where another card would have saved at least `threshold` points, judged with every
-    /// card known and the rest of the hand played out the same way for both choices.
-    public static func review(handStart: GameState, tricks: [Trick], seat: Int, names: [String],
-                              threshold: Int = 3, limit: Int = 3) -> [Insight] {
-        var state = handStart
-        var insights: [Insight] = []
-        for (index, trick) in tricks.enumerated() {
-            for play in trick.plays {
-                if play.seat == seat {
-                    let options = state.legalPlays(for: seat)
-                    if options.count > 1 {
-                        let outcomes = options.map { option -> (Card, Int) in
-                            var sim = state
-                            try! sim.apply(.play(seat: seat, card: option))
-                            Rollout.finishHand(&sim)
-                            return (option, sim.handHistory.last!.scoreDeltas[seat])
-                        }
-                        let actual = outcomes.first { $0.0 == play.card }!.1
-                        let best = outcomes.min { $0.1 < $1.1 }!
-                        if actual - best.1 >= threshold {
-                            insights.append(Insight(
-                                trickNumber: index + 1, played: play.card, better: best.0,
-                                pointsSaved: actual - best.1,
-                                reason: explain(card: best.0, state: state, seat: seat, names: names)))
-                        }
-                    }
-                }
-                try? state.apply(.play(seat: play.seat, card: play.card))
-            }
-        }
-        return insights.sorted { $0.pointsSaved > $1.pointsSaved }.prefix(limit).sorted { $0.trickNumber < $1.trickNumber }
     }
 }

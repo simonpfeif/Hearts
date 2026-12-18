@@ -1,0 +1,535 @@
+import Testing
+@testable import HeartsEngine
+
+/// The coach and shooting the moon: live hints (yours and stopping others'), and the post-hand review.
+@Suite("Moon coaching", .serialized)
+struct MoonCoachTests {
+    private let names = ["You", "Maya", "Leo", "Kai"]
+    /// Fixed sample count and no time limit, so results don't depend on machine speed.
+    private let search = SearchBot(minSamples: 80, maxSamples: 80, timeBudget: nil)
+
+    /// Plays like a player going for the moon until it's over, then normally.
+    struct MoonGoer: Bot {
+        func choosePass(state: GameState, seat: Int, rng: inout SeededRNG) -> [Card] {
+            SolidBot().choosePass(state: state, seat: seat, rng: &rng)
+        }
+        func choosePlay(state: GameState, seat: Int, rng: inout SeededRNG) -> Card {
+            Moon.isAlive(for: seat, tricks: state.completedTricks)
+                ? MoonPolicy.shoot(state, seat: seat) : Rollout.choose(state, seat: seat)
+        }
+    }
+
+    private func c(_ text: String) -> [Card] {
+        text.split(separator: " ").map { token in
+            let suit: Suit = switch token.last! {
+            case "c": .clubs
+            case "d": .diamonds
+            case "s": .spades
+            default: .hearts
+            }
+            return Card(Rank.allCases.first { $0.label == String(token.dropLast()) }!, suit)
+        }
+    }
+
+    private func trick(_ leader: Int, _ cards: String) -> Trick {
+        var t = Trick(leader: leader)
+        for (i, card) in c(cards).enumerated() { t.add(Play(seat: (leader + i) % 4, card: card)) }
+        return t
+    }
+
+    private func deal(_ hands: [String], rules: RuleSet = .standard) -> GameState {
+        var state = GameState(rules: rules, seed: 1)
+        state.debugSetHands(hands.map(c))
+        return state
+    }
+
+    /// Plays the hand out; `onDecision` sees every state where seat 0 has a real choice.
+    @discardableResult
+    private func playOut(_ state: inout GameState, bots: [any Bot], seed: UInt64 = 1,
+                         onDecision: (GameState) -> Void = { _ in }) -> HandResult {
+        var rng = SeededRNG(seed: seed)
+        while state.phase == .playing, let seat = state.turn {
+            if seat == 0, state.legalPlays(for: 0).count > 1 { onDecision(state) }
+            try! state.apply(.play(seat: seat, card: bots[seat].choosePlay(state: state, seat: seat, rng: &rng)))
+        }
+        return state.handHistory.last!
+    }
+
+    private func hint(_ state: GameState, seed: UInt64 = 3, quick: Bool = false) -> Hint {
+        var rng = SeededRNG(seed: seed)
+        return Coach.playHint(state: state, seat: 0, names: names, rng: &rng, search: quick ? quickSearch : search)!
+    }
+    /// For the many-hands property checks.
+    private let quickSearch = SearchBot(minSamples: 30, maxSamples: 30, timeBudget: nil)
+
+    // MARK: - The reported hand
+
+    /// You hold the Q♠ with no diamonds, six high hearts but not the A♥. You keep the queen on
+    /// tricks 2–4 to go for the moon; Maya's A♥ ends it on trick 10 and you finish with 21 points.
+    private let reportedDeal = [
+        "2c Ac Kc Qc Jc Qs 3s Kh Qh Jh 10h 9h 8h",
+        "3c 4c 5c Ad Kd Qd 2d 3d 2s 4s Ah 2h 3h",
+        "6c 7c 8c 9c 4d 5d 6d 7d 5s 6s 7s 4h 5h",
+        "10c 8d 9d 10d Jd 8s 9s 10s Js Ks As 6h 7h",
+    ]
+
+    @Test func reportedHandReviewExplainsTheFailedMoon() {
+        var state = deal(reportedDeal)
+        let start = state
+        let result = playOut(&state, bots: [MoonGoer(), SolidBot(), SolidBot(), SolidBot()])
+        #expect(result.scoreDeltas[0] == 21)
+        #expect(result.moonShooter == nil)
+
+        let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+        let moon = try! #require(review.moon)
+        #expect(moon.headline == "Your moon shot fell short")
+        #expect(moon.points == [
+            "On trick 10, Maya won with the A♥ and also took the J♥. That ended the moon shot.",
+            "You kept the Q♠ on trick 2 when you could have dumped it on Kai. When the moon fell through, that cost you 13 points.",
+            "Moon shots usually need the top hearts, and you didn't have the A♥.",
+            "You ended up with 21 points.",
+        ])
+        // Keeping the queen on tricks 2, 3 and 4 is one lesson, not three.
+        #expect(review.insights.count == 1)
+        let insight = try! #require(review.insights.first)
+        #expect(insight.trickNumber == 2)
+        #expect(insight.better == .queenOfSpades)
+        #expect(insight.pointsSaved == 13)
+        #expect(insight.reason == "You have no diamonds, so dump the Q♠ on Kai! You'd have avoided taking the Q♠ (trick 5).")
+    }
+
+    @Test func reportedHandHintsWarnAboutTheMoonThenSayItsOver() {
+        var state = deal(reportedDeal)
+        var hints: [Int: Hint] = [:]
+        playOut(&state, bots: [MoonGoer(), SolidBot(), SolidBot(), SolidBot()]) { s in
+            hints[s.completedTricks.count + 1] = hint(s)
+        }
+        // Trick 2: dump the queen; the moon is a long shot without the A♥.
+        let early = try! #require(hints[2])
+        #expect(early.cards == [.queenOfSpades])
+        #expect(early.details.first == "Shooting the moon is very unlikely from here. The A♥ is still out.")
+        // Trick 11, right after Maya's A♥: the moon is off.
+        let after = try! #require(hints[11])
+        #expect(after.details.first == "The moon is off: Maya took the A♥ and J♥ on trick 10. Now keep your points down.")
+        // Never "go for the moon" in this hand.
+        let toldToShoot = hints.values.contains { $0.reason.contains("go for the moon") || $0.reason.contains("strong enough to shoot") }
+        #expect(!toldToShoot)
+    }
+
+    // MARK: - Going for the moon
+
+    /// Every top card: the coach should say go for it.
+    private let monster = [
+        "2c Ac Kc Ad As Ks Qs Ah Kh Qh Jh 10h 9h",
+        "3c 4c 5c 6c 2d 3d 4d 5d 2s 3s 2h 3h 4h",
+        "7c 8c 9c 10c 6d 7d 8d 9d 4s 5s 6s 5h 6h",
+        "Jc Qc 10d Jd Qd Kd 7s 8s 9s 10s Js 7h 8h",
+    ]
+
+    @Test(arguments: [RuleSet.MoonStyle.addToOthers, .subtractFromSelf])
+    func strongHandIsToldToGoForTheMoon(style: RuleSet.MoonStyle) {
+        var state = deal(monster, rules: RuleSet(moonStyle: style))
+        var first: (GameState, Hint)?
+        playOut(&state, bots: [MoonGoer(), SolidBot(), SolidBot(), SolidBot()]) { s in
+            if first == nil { first = (s, hint(s)) }
+        }
+        let (at, h) = try! #require(first)
+        #expect(at.legalPlays(for: 0).contains(h.cards[0]))
+        #expect(h.reason.contains("moon"), "\(h.reason)")
+        let payoff = style == .addToOthers
+            ? "If you take all 13 hearts and the Q♠, everyone else gets 26 points and you get none."
+            : "If you take all 13 hearts and the Q♠, you get −26 points."
+        #expect(h.details.contains(payoff), "\(h.details)")
+        #expect(state.handHistory.last!.moonShooter == 0)
+    }
+
+    /// Whatever the hand, a "go for the moon" hint must make sense: a legal card; never a point card
+    /// thrown away while you have another card; and a reason that matches what the card does.
+    @Test func moonHintsAreConsistent() {
+        var moonHints = 0
+        for seed in UInt64(0)..<24 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            playOut(&state, bots: [MoonGoer(), SolidBot(), SolidBot(), SolidBot()], seed: seed) { s in
+                let h = hint(s, seed: seed, quick: true)
+                guard h.reason.contains("go for the moon") || h.reason.contains("strong enough to shoot") else { return }
+                moonHints += 1
+                let options = s.legalPlays(for: 0)
+                let card = h.cards[0]
+                #expect(options.contains(card))
+                #expect(Moon.isAlive(for: 0, tricks: s.completedTricks), "moon hint after the moon was over")
+                let trick = s.currentTrick!
+                if let lead = trick.leadSuit, card.suit != lead, options.contains(where: { !$0.isPenalty }) {
+                    #expect(!card.isPenalty, "threw away \(card) while going for the moon")
+                    #expect(h.reason.contains("not a point card"))
+                }
+                if h.reason.contains("Win this trick") {
+                    #expect(card.rank > TrickMath.winningCard(trick)!.rank && card.suit == trick.leadSuit)
+                }
+                if h.reason.contains("Nobody can beat it") { #expect(MoonPolicy.isBoss(card, state: s, seat: 0)) }
+            }
+        }
+        #expect(moonHints >= 3, "expected some moon hints in hands where you go for it")
+    }
+
+    /// Playing normally, the coach almost never brings up your own moon.
+    @Test func ordinaryHandsRarelyMentionYourMoon() {
+        var decisions = 0, mentions = 0
+        for seed in UInt64(0)..<16 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            playOut(&state, bots: [SolidBot(), SolidBot(), SolidBot(), SolidBot()], seed: seed) { s in
+                decisions += 1
+                let h = hint(s, seed: seed, quick: true)
+                if h.reason.contains("go for the moon") || h.reason.contains("strong enough to shoot") { mentions += 1 }
+            }
+        }
+        #expect(mentions * 20 <= decisions, "\(mentions) moon hints in \(decisions) ordinary decisions")
+    }
+
+    // MARK: - Stopping someone else's moon
+
+    /// Maya goes for the moon (with your reported hand, missing the A♥, which you hold).
+    /// Every defensive hint must be true to its words.
+    @Test(arguments: [RuleSet.MoonStyle.addToOthers, .subtractFromSelf])
+    func defensiveHintsDoWhatTheySay(style: RuleSet.MoonStyle) {
+        var defensive = 0
+        for seed in UInt64(0)..<6 {
+            var state = deal([reportedDeal[1], reportedDeal[0], reportedDeal[2], reportedDeal[3]],
+                             rules: RuleSet(moonStyle: style))
+            playOut(&state, bots: [SolidBot(), MoonGoer(), SolidBot(), SolidBot()], seed: seed) { s in
+                let h = hint(s, seed: seed)
+                guard h.reason.contains("may be going for the moon") else { return }
+                defensive += 1
+                #expect(Moon.threat(state: s, against: 0) == 1)
+                let card = h.cards[0]
+                let trick = s.currentTrick!
+                if h.reason.contains("Take this trick") {
+                    let winner = TrickMath.winningCard(trick)!
+                    #expect(trick.winner == 1 && card.suit == winner.suit && card.rank > winner.rank)
+                    let hasPoints = trick.cards.contains(where: \.isPenalty)
+                    #expect(hasPoints)
+                    #expect(h.reason.hasSuffix(style == .addToOthers
+                        ? "It costs you a few points but saves you 26."
+                        : "It costs you a few points, but a moon shot would take 26 off their score."))
+                } else if h.reason.contains("Don't throw them a point card") {
+                    #expect(!card.isPenalty)
+                } else if h.reason.contains("Throw the") {
+                    let shooterPlayed = trick.plays.contains { $0.seat == 1 }
+                    #expect(card.isPenalty && shooterPlayed && trick.winner != 1)
+                } else if h.reason.contains("Lead the") {
+                    #expect(card.suit == .hearts && MoonPolicy.isBoss(card, state: s, seat: 0))
+                }
+            }
+        }
+        #expect(defensive >= 1, "expected at least one defensive hint")
+    }
+
+    // MARK: - Review
+
+    /// Kai throws away the A♥ on your trick and you make it: no moon section (the summary already
+    /// celebrates) and no "better" cards, even with the J♦ rule tempting a different card.
+    @Test(arguments: [false, true])
+    func successfulMoonHasNoNotes(jack: Bool) {
+        let hands = [
+            "2c Ac Kc Qc Jc Qs 3s Kh Qh Jh 10h 9h 8h",
+            "3c 6c 9c 3d 6d 9d Qd 2s 6s 9s Ks 3h 6h",
+            "4c 7c 10c 4d 7d 10d Kd 4s 7s 10s As 4h 7h",
+            "5c 8c 2d 5d 8d Jd Ad 5s 8s Js 2h 5h Ah",
+        ]
+        var state = deal(hands, rules: RuleSet(jackOfDiamonds: jack))
+        let start = state
+        let result = playOut(&state, bots: [MoonGoer(), SolidBot(), SolidBot(), SolidBot()])
+        #expect(result.moonShooter == 0)
+        let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+        #expect(review.moon == nil)
+        #expect(review.insights.isEmpty, "\(review.insights)")
+    }
+
+    /// Someone else shot the moon: the review says whether you could have stopped it, and it's right.
+    @Test func opponentMoonReviewIsTruthful() {
+        var checked = 0
+        for seed in UInt64(0)..<8 {
+            var state = deal([monster[1], monster[0], monster[2], monster[3]])
+            let start = state
+            let bots: [any Bot] = [RookieBot(), MoonGoer(), SolidBot(), SolidBot()]
+            let result = playOut(&state, bots: bots, seed: seed)
+            guard result.moonShooter == 1 else { continue }
+            checked += 1
+            let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+            let moon = try! #require(review.moon)
+            #expect(moon.headline == "Stopping Maya's moon")
+            let stoppable = alternative(start: start, tricks: state.completedTricks) { $0.moonShooter == nil }
+            if stoppable {
+                #expect(moon.points[0].hasPrefix("You could have stopped it: the "))
+            } else {
+                #expect(moon.points[0] == "None of your cards could have stopped it this time.")
+            }
+        }
+        #expect(checked >= 1)
+    }
+
+    /// Brute force: does any single different card of yours, with the rest replayed, lead to `outcome`?
+    private func alternative(start: GameState, tricks: [Trick], outcome: (HandResult) -> Bool) -> Bool {
+        let plans = (0..<4).map { s in tricks.flatMap(\.plays).filter { $0.seat == s }.map(\.card) }
+        var used = [0, 0, 0, 0]
+        var state = start
+        for play in tricks.flatMap(\.plays) {
+            if play.seat == 0 {
+                for option in state.legalPlays(for: 0) where option != play.card {
+                    var sim = state
+                    try! sim.apply(.play(seat: 0, card: option))
+                    Coach.replay(&sim, plans: (0..<4).map { Array(plans[$0][used[$0]...]) })
+                    if outcome(sim.handHistory.last!) { return true }
+                }
+            }
+            try! state.apply(.play(seat: play.seat, card: play.card))
+            used[play.seat] += 1
+        }
+        return false
+    }
+
+    /// Taking 13 of the 14 point cards gets "So close".
+    @Test func nearMissIsCalledSoClose() {
+        var found = 0
+        for seed in UInt64(0)..<40 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            let start = state
+            let result = playOut(&state, bots: [MoonGoer(), SolidBot(), SolidBot(), SolidBot()], seed: seed)
+            guard result.moonShooter == nil, Moon.penaltyTaken(state.completedTricks)[0] == 13 else { continue }
+            found += 1
+            let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+            #expect(review.moon?.headline == "So close to the moon!")
+        }
+        #expect(found >= 1, "no near miss in these deals; widen the search")
+    }
+
+    /// Each insight's saving is real: replaying the better card gives exactly that many fewer points,
+    /// and it's also better against the table.
+    @Test(arguments: 0..<UInt64(16))
+    func insightsAreVerifiable(seed: UInt64) {
+        var state = GameState(seed: seed)
+        state.debugSetHands(state.hands)
+        let start = state
+        let bot: any Bot = seed.isMultiple(of: 2) ? RookieBot() : MoonGoer()
+        let actual = playOut(&state, bots: [bot, SolidBot(), SolidBot(), SolidBot()], seed: seed)
+        let tricks = state.completedTricks
+        let review = Coach.reviewHand(handStart: start, tricks: tricks, seat: 0, names: names)
+        let plans = (0..<4).map { s in tricks.flatMap(\.plays).filter { $0.seat == s }.map(\.card) }
+        for insight in review.insights {
+            var sim = start
+            var used = [0, 0, 0, 0]
+            var done = false
+            for (index, t) in tricks.enumerated() where !done {
+                for play in t.plays where !done {
+                    if play.seat == 0, index + 1 == insight.trickNumber {
+                        #expect(play.card == insight.played)
+                        #expect(sim.legalPlays(for: 0).contains(insight.better))
+                        try! sim.apply(.play(seat: 0, card: insight.better))
+                        Coach.replay(&sim, plans: (0..<4).map { Array(plans[$0][used[$0]...]) })
+                        done = true
+                    } else {
+                        try! sim.apply(.play(seat: play.seat, card: play.card))
+                        used[play.seat] += 1
+                    }
+                }
+            }
+            let better = sim.handHistory.last!
+            #expect(actual.scoreDeltas[0] - better.scoreDeltas[0] == insight.pointsSaved)
+            #expect(Coach.relative(better, 0) < Coach.relative(actual, 0))
+        }
+        // One note per lesson.
+        #expect(Set(review.insights.map(\.better)).count == review.insights.count)
+    }
+
+    /// A player who never goes for the moon doesn't get told they did.
+    @Test func noMoonNotesForOrdinaryPlay() {
+        for seed in UInt64(0)..<40 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            let start = state
+            let result = playOut(&state, bots: [SolidBot(), SolidBot(), SolidBot(), SolidBot()], seed: seed)
+            let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+            if let moon = review.moon {
+                // Only allowed: someone else shot it, or a real chance you missed.
+                let shooter = result.moonShooter
+                #expect((shooter != nil && shooter != 0) || moon.headline == "A moon shot was within reach",
+                        "seed \(seed): \(moon)")
+                if moon.headline == "A moon shot was within reach" {
+                    let real = alternative(start: start, tricks: state.completedTricks) { $0.moonShooter == 0 }
+                    #expect(real)
+                }
+            }
+        }
+    }
+
+    /// Replaying everyone's real cards reproduces the real hand exactly.
+    @Test func replayOfTheRealCardsIsTheRealHand() {
+        for seed in UInt64(0)..<30 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            let start = state
+            playOut(&state, bots: [RookieBot(), SolidBot(), CasualBot(), MoonGoer()], seed: seed)
+            var sim = start
+            let plans = (0..<4).map { s in state.completedTricks.flatMap(\.plays).filter { $0.seat == s }.map(\.card) }
+            Coach.replay(&sim, plans: plans)
+            #expect(sim.completedTricks == state.completedTricks)
+            #expect(sim.handHistory.last == state.handHistory.last)
+        }
+    }
+
+    // MARK: - Moon basics
+
+    @Test func aliveAndStop() {
+        let tricks = [
+            trick(0, "2c 3c 4c 5c"),        // Kai wins, no points
+            trick(3, "6d Ah 7d 8d"),        // You throw the A♥ on Leo's 8♦: Leo takes a point
+        ]
+        #expect(Moon.penaltyTaken(tricks) == [0, 0, 1, 0])
+        #expect(Moon.isAlive(for: 0, tricks: [tricks[0]]))
+        #expect(!Moon.isAlive(for: 0, tricks: tricks))
+        #expect(Moon.isAlive(for: 2, tricks: tricks))
+        let stop = try! #require(Moon.stop(for: 0, tricks: tricks))
+        #expect(stop.trickIndex == 1 && stop.winner == 2 && stop.winningCard == Card(.eight, .diamonds))
+        #expect(stop.discarders == [0])
+        #expect(Coach.describe(stop, tricks: tricks, names: names)
+            == "On trick 2, You had no diamonds and threw the A♥ on Leo's trick. That ended the moon shot.")
+    }
+
+    @Test func stopListsTheQueenFirstAndNamesTheWinningCard() {
+        let tricks = [trick(1, "Ks 3h As Qs")]  // Kai wins with the A♠, taking your Q♠ and Leo's 3♥
+        let stop = try! #require(Moon.stop(for: 0, tricks: tricks))
+        #expect(stop.penaltyCards == [.queenOfSpades, Card(.three, .hearts)])
+        #expect(Coach.describe(stop, tricks: tricks, names: names)
+            == "On trick 1, Leo had no spades and threw the 3♥ on Kai's trick. That ended the moon shot.")
+        let won = [trick(0, "Kh Ah 2h 3h")]
+        #expect(Coach.describe(Moon.stop(for: 0, tricks: won)!, tricks: won, names: names)
+            == "On trick 1, Maya won with the A♥ and also took the K♥, 3♥ and 2♥. That ended the moon shot.")
+        let single = [trick(0, "2d Ad 3d Qs")]
+        #expect(Coach.describe(Moon.stop(for: 0, tricks: single)!, tricks: single, names: names)
+            == "On trick 1, Kai had no diamonds and threw the Q♠ on Maya's trick. That ended the moon shot.")
+        let one = [trick(0, "2h 3h Ah 4d")]
+        #expect(Coach.describe(Moon.stop(for: 0, tricks: one)!, tricks: one, names: names)
+            == "On trick 1, Leo won with the A♥ and also took the 3♥ and 2♥. That ended the moon shot.")
+    }
+
+    @Test func threatNeedsOneTakerWithEnoughPoints() {
+        func state(after tricks: [Trick]) -> GameState {
+            // Hands don't matter for the threat; only the finished tricks do.
+            var s = GameState(seed: 1)
+            s.debugSetHands(s.hands)
+            return s.withCompletedTricks(tricks)
+        }
+        let four = [trick(1, "5h 2h 3h 4h")]                     // Maya takes 4 hearts
+        #expect(Moon.threat(state: state(after: four), against: 0) == nil)
+        let five = four + [trick(1, "6h 2c 3c 4c")]              // Maya: 5 point cards
+        #expect(Moon.threat(state: state(after: five), against: 0) == 1)
+        #expect(Moon.threat(state: state(after: five), against: 1) == nil, "you're not a threat to yourself")
+        let queenAndThree = [trick(1, "Qs 2h 3h 4h")]            // Q♠ + 3 hearts = 4 cards
+        #expect(Moon.threat(state: state(after: queenAndThree), against: 0) == 1)
+        let split = five + [trick(2, "7h 5c 6c 7c")]             // Leo takes one: no threat
+        #expect(Moon.threat(state: state(after: split), against: 0) == nil)
+    }
+
+    @Test func moonishHandsAndMissingHearts() {
+        #expect(Moon.looksMoonish(c("Ah Kh 9h 8h 7h 6h 2c 3c 4c 5c 6c 7c 8c")))
+        #expect(!Moon.looksMoonish(c("Jh 10h 9h 8h 7h 6h 2c 3c 4c 5c 6c 7c 8c")), "no high hearts")
+        #expect(!Moon.looksMoonish(c("Ah Kh Qh 8h 7h 2c 3c 4c 5c 6c 7c 8c 9c")), "only five hearts")
+        let state = deal(reportedDeal)
+        #expect(Moon.missingTopHearts(state: state, seat: 0) == [Card(.ace, .hearts)])
+        #expect(Moon.isWorthConsidering(state: state, seat: 0))
+        #expect(!Moon.isWorthConsidering(state: state, seat: 1))
+    }
+
+    // MARK: - Playout policies
+
+    @Test func shooterNeverThrowsAwayPointsWhileItHasOtherCards() {
+        for seed in UInt64(0)..<20 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            var rng = SeededRNG(seed: seed)
+            while state.phase == .playing, let seat = state.turn {
+                if seat == 0, let lead = state.currentTrick?.leadSuit {
+                    let options = state.legalPlays(for: 0)
+                    let card = MoonPolicy.shoot(state, seat: 0)
+                    if card.suit != lead, options.contains(where: { !$0.isPenalty }) { #expect(!card.isPenalty) }
+                }
+                try! state.apply(.play(seat: seat, card: SolidBot().choosePlay(state: state, seat: seat, rng: &rng)))
+            }
+        }
+    }
+
+    @Test func defendersNeverFeedTheShooter() {
+        for seed in UInt64(0)..<20 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            var rng = SeededRNG(seed: seed)
+            while state.phase == .playing, let seat = state.turn {
+                if seat != 1, let trick = state.currentTrick, let lead = trick.leadSuit, trick.winner == 1 {
+                    let options = state.legalPlays(for: seat)
+                    let card = MoonPolicy.defend(state, seat: seat, shooter: 1)
+                    if card.suit != lead, options.contains(where: { !$0.isPenalty }) { #expect(!card.isPenalty) }
+                    if card.suit == lead, trick.cards.contains(where: \.isPenalty),
+                       options.contains(where: { $0.rank > TrickMath.winningCard(trick)!.rank }) {
+                        #expect(card.rank > TrickMath.winningCard(trick)!.rank, "should take the points from the shooter")
+                    }
+                }
+                try! state.apply(.play(seat: seat, card: SolidBot().choosePlay(state: state, seat: seat, rng: &rng)))
+            }
+        }
+    }
+
+    @Test func aMonsterHandShootsInPlayouts() {
+        let state = deal(monster)
+        var shots = 0
+        for _ in 0..<20 {
+            var sim = state
+            Rollout.finishHand(&sim, shooter: 0)
+            if sim.handHistory.last!.moonShooter == 0 { shots += 1 }
+        }
+        #expect(shots >= 18)
+    }
+
+    // MARK: - Wording
+
+    /// Every moon text in many hands reads as plain sentences and never mentions how the coach works.
+    @Test func moonTextsArePlain() {
+        var texts: [String] = []
+        for seed in UInt64(0)..<10 {
+            for layout in [[0, 1, 2, 3], [1, 0, 2, 3]] {
+                var state = deal(layout.map { monster[$0] })
+                if seed > 1 { state = GameState(seed: seed); state.debugSetHands(state.hands) }
+                let start = state
+                let bots: [any Bot] = layout[0] == 0 ? [MoonGoer(), SolidBot(), SolidBot(), SolidBot()]
+                                                     : [SolidBot(), MoonGoer(), SolidBot(), SolidBot()]
+                playOut(&state, bots: bots, seed: seed) { s in
+                    let h = hint(s, seed: seed, quick: true)
+                    texts += [h.reason] + h.details
+                }
+                let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+                texts += review.insights.map(\.reason) + (review.moon.map { [$0.headline] + $0.points } ?? [])
+            }
+        }
+        for text in texts {
+            #expect(!text.contains(";"), "\(text)")
+            #expect(!text.contains("  "), "\(text)")
+            for jargon in ["sample", "playout", "simulat", "rollout", "came out", "played this hand out", " in 10"] {
+                #expect(!text.contains(jargon), "\(text)")
+            }
+        }
+        let headlines = ["Stopping ", "A moon shot", "Your moon", "So close"]
+        for text in texts where !headlines.contains(where: { text.hasPrefix($0) }) {
+            #expect(text.last.map { ".!)".contains($0) } ?? false, "\(text)")
+        }
+    }
+}
+
+extension GameState {
+    /// Test hook: pretend these tricks have been played (for checks that read only the history).
+    func withCompletedTricks(_ tricks: [Trick]) -> GameState {
+        var copy = self
+        copy.debugSetCompletedTricks(tricks)
+        return copy
+    }
+}

@@ -63,7 +63,13 @@ final class GameController {
     /// Bumps to shake the table.
     private(set) var shakes = 0
     /// How long the game holds for a moment, in seconds (scaled by `timeScale`).
+    /// A big moment's pacing. The card lands first, then the moment plays, fades and leaves a calm beat
+    /// before anything else happens (the next card, or the finished trick's own pause), so nothing is
+    /// rushed and the trick can be read once the overlay is gone.
+    static let momentLead = 0.45
     static let momentDuration = 1.5
+    static let momentFade = 0.3
+    static let momentSettle = 0.35
 
     // Pass animation
     /// While set, the hand shows these cards instead of the engine's hand (mid-pass).
@@ -85,7 +91,7 @@ final class GameController {
     private(set) var hint: Hint?
     private(set) var isFetchingHint = false
     /// "In retrospect" notes for the hand that just ended.
-    private(set) var handReview: [Insight] = []
+    private(set) var handReview: HandReview = .empty
     /// The state before the first card of the current hand.
     private var handStart: GameState?
 
@@ -269,7 +275,15 @@ final class GameController {
     }
 
     /// Sleeps for an animation pause, scaled by `timeScale`.
+    #if DEBUG
+    /// Every pause the game asked for, unscaled and in order, so tests can check pacing.
+    private(set) var pauseLog: [Double] = []
+    #endif
+
     private func pause(_ seconds: Double) async {
+        #if DEBUG
+        pauseLog.append(seconds)
+        #endif
         let scaled = seconds * timeScale
         guard scaled > 0 else { await Task.yield(); return }
         try? await Task.sleep(for: .seconds(scaled))
@@ -424,8 +438,8 @@ final class GameController {
     }
 
     private func reviewFinishedHand() {
-        guard coachEnabled, let start = handStart else { handReview = []; return }
-        handReview = Coach.review(handStart: start, tricks: state.completedTricks,
+        guard coachEnabled, let start = handStart else { handReview = .empty; return }
+        handReview = Coach.reviewHand(handStart: start, tricks: state.completedTricks,
                                   seat: Self.you, names: players.map(\.name))
     }
 
@@ -567,8 +581,11 @@ final class GameController {
         }
     }
 
-    /// Shows a big moment and holds the game while it plays, so it isn't lost under the next card.
+    /// Shows a big moment and holds the whole game while it plays (no CPU plays, no trick pickup),
+    /// so it isn't lost under the next card and the trick is still there to read afterwards.
     private func show(_ kind: Moment.Kind) async {
+        // Let the card land in the trick first, so you see what was played.
+        await pause(Self.momentLead)
         let next = Moment(kind: kind)
         lastMoment = kind
         withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
@@ -578,8 +595,10 @@ final class GameController {
         if case .queen = kind { Haptics.thud(); Haptics.warning() } else { Haptics.thud() }
         await pause(Self.momentDuration)
         if moment?.id == next.id {
-            withAnimation(.easeOut(duration: 0.3)) { moment = nil }
+            withAnimation(.easeOut(duration: Self.momentFade)) { moment = nil }
         }
+        await pause(Self.momentFade)
+        await pause(Self.momentSettle)
     }
 
     private func flashToast(_ text: String) {

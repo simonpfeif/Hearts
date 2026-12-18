@@ -10,6 +10,17 @@ struct HandSummaryView: View {
     private var isGameOver: Bool { game.state.phase == .gameOver }
 
     var body: some View {
+        // Scrolls only when the notes don't fit (a moon review plus three insights on a small phone).
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(.white, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+    }
+
+    private var content: some View {
         VStack(spacing: 18) {
             header
 
@@ -20,7 +31,7 @@ struct HandSummaryView: View {
             }
 
             if game.coachEnabled {
-                CoachReview(insights: game.handReview, players: game.players)
+                CoachReview(review: game.handReview, players: game.players)
             }
 
             if isGameOver, let update = game.progressUpdate {
@@ -40,8 +51,6 @@ struct HandSummaryView: View {
             }
         }
         .padding(24)
-        .background(.white, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
-        .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
     }
 
     @ViewBuilder private var header: some View {
@@ -158,15 +167,20 @@ struct ResultsPanel: View {
 
 /// "In retrospect": up to three moments where another card would have saved points.
 struct CoachReview: View {
-    let insights: [Insight]
+    let review: HandReview
     let players: [PlayerInfo]
+
+    private var insights: [Insight] { review.insights }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Coach review", systemImage: "graduationcap.fill")
                 .font(.rounded(14, .bold))
                 .foregroundStyle(Theme.ink.opacity(0.7))
-            if insights.isEmpty {
+            if let moon = review.moon {
+                MoonReviewCard(moon: moon)
+            }
+            if review.isEmpty {
                 Text("Nicely played, no notes this hand.")
                     .font(.rounded(14, .medium))
                     .foregroundStyle(Theme.ink.opacity(0.75))
@@ -197,5 +211,32 @@ struct CoachReview: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The coach on a moon shot this hand: yours that fell short, one within reach, or stopping someone else's.
+struct MoonReviewCard: View {
+    let moon: MoonReview
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("🌙 " + moon.headline)
+                .font(.rounded(14, .bold))
+                .foregroundStyle(Theme.ink)
+            ForEach(moon.points, id: \.self) { point in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("•")
+                    Text(suitColored(point))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.rounded(12, .medium))
+                .foregroundStyle(Theme.ink.opacity(0.75))
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.indigo.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("summary.moon")
     }
 }

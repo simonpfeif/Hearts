@@ -72,7 +72,10 @@ public struct SearchBot: Bot {
     /// Plays each legal card out in many sampled deals and measures how it goes.
     /// Every card is tried in the same deals, so differences between cards are measured precisely.
     /// `statistics: false` skips the per-card extras (trick wins, Q♠, points) for speed: CPU players only need values.
-    public func analyze(state: GameState, seat: Int, rng: inout SeededRNG, statistics: Bool = true) -> SearchAnalysis {
+    /// `shooter`: a seat that goes for the moon in every playout (the coach uses this to weigh a moon shot,
+    /// yours or an opponent's); nil plays every hand out normally.
+    public func analyze(state: GameState, seat: Int, rng: inout SeededRNG, statistics: Bool = true,
+                        shooter: Int? = nil) -> SearchAnalysis {
         let options = state.legalPlays(for: seat)
         let tracker = CardTracker(state: state, seat: seat)
         let trickIndex = state.completedTricks.count
@@ -80,6 +83,8 @@ public struct SearchBot: Bot {
         var points = Array(repeating: 0.0, count: options.count)
         var queen = Array(repeating: 0, count: options.count)
         var wins = Array(repeating: 0, count: options.count)
+        var ownMoon = Array(repeating: 0, count: options.count)
+        var otherMoon = Array(repeating: 0, count: options.count)
         let clock = ContinuousClock()
         let start = clock.now
         var samples = 0
@@ -89,9 +94,12 @@ public struct SearchBot: Bot {
             for (i, card) in options.enumerated() {
                 var sim = world
                 try! sim.apply(.play(seat: seat, card: card))
-                Rollout.finishHand(&sim)
+                Rollout.finishHand(&sim, shooter: shooter)
                 values[i].append(Rollout.value(of: sim, for: seat))
                 guard statistics else { continue }
+                if let moon = sim.handHistory.last?.moonShooter {
+                    if moon == seat { ownMoon[i] += 1 } else { otherMoon[i] += 1 }
+                }
                 points[i] += Double(sim.handHistory.last?.rawPoints[seat] ?? 0)
                 if sim.completedTricks.indices.contains(trickIndex), sim.completedTricks[trickIndex].winner == seat {
                     wins[i] += 1
@@ -105,7 +113,8 @@ public struct SearchBot: Bot {
         let n = Double(max(samples, 1))
         return SearchAnalysis(samples: samples, values: values, cards: options.indices.map { i in
             CardAnalysis(card: options[i], value: values[i].reduce(0, +) / n, expectedPoints: points[i] / n,
-                         takesQueen: Double(queen[i]) / n, winsTrick: Double(wins[i]) / n)
+                         takesQueen: Double(queen[i]) / n, winsTrick: Double(wins[i]) / n,
+                         ownMoon: Double(ownMoon[i]) / n, otherMoon: Double(otherMoon[i]) / n)
         })
     }
 }
@@ -121,6 +130,10 @@ public struct CardAnalysis: Hashable, Sendable {
     public let takesQueen: Double
     /// Share of deals where you win the current trick.
     public let winsTrick: Double
+    /// Share of deals where you shoot the moon.
+    public var ownMoon: Double = 0
+    /// Share of deals where someone else shoots the moon.
+    public var otherMoon: Double = 0
 }
 
 /// The search's verdict on every legal card.

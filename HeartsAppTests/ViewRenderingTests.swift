@@ -84,7 +84,13 @@ struct ViewRenderingTests {
         let result = try! #require(game.lastHandResult)
         render(TableView(game: game, onExit: {}, onPlayAgain: {}))
         render(HandSummaryView(game: game, result: result, onExit: {}, onPlayAgain: {}))
-        render(CoachReview(insights: game.handReview, players: game.players))
+        render(CoachReview(review: game.handReview, players: game.players))
+        let moon = MoonReview(headline: "Your moon shot fell short", points: [
+            "On trick 10, Maya won with the A♥ and also took the J♥. That ended the moon shot.",
+            "You kept the Q♠ on trick 2 when you could have dumped it on Kai. When the moon fell through, that cost you 13 points.",
+        ])
+        render(CoachReview(review: HandReview(insights: game.handReview.insights, moon: moon), players: game.players))
+        render(MoonReviewCard(moon: moon))
 
         game.coachEnabled = false
         await game.playToGameOver()

@@ -247,4 +247,9 @@ extension GameState {
         handPoints = [0, 0, 0, 0]
         if skipPassing { beginPlay() } else { phase = .passing; currentTrick = nil }
     }
+
+    /// Test hook: replace the finished tricks (for checks that only read the history).
+    mutating func debugSetCompletedTricks(_ tricks: [Trick]) {
+        completedTricks = tricks
+    }
 }

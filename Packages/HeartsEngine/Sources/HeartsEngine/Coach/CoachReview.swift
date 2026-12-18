@@ -1,0 +1,291 @@
+/// What the coach says about a moon shot after the hand: yours, a missed chance, or an opponent's.
+public struct MoonReview: Hashable, Sendable {
+    public let headline: String
+    public let points: [String]
+
+    public init(headline: String, points: [String]) {
+        self.headline = headline
+        self.points = points
+    }
+}
+
+/// The coach's notes on a finished hand.
+public struct HandReview: Hashable, Sendable {
+    /// Your plays where another card would have saved points, in trick order.
+    public let insights: [Insight]
+    public let moon: MoonReview?
+
+    public init(insights: [Insight], moon: MoonReview?) {
+        self.insights = insights
+        self.moon = moon
+    }
+
+    public static let empty = HandReview(insights: [], moon: nil)
+    public var isEmpty: Bool { insights.isEmpty && moon == nil }
+}
+
+extension Coach {
+    /// Reviews a finished hand from `handStart` (the state before the first card).
+    ///
+    /// Each of your plays is compared with every other legal card. For a different card, the rest of
+    /// the hand is replayed with everyone (you included) playing the cards they really played, in the
+    /// same order, wherever those are still legal; only when a seat has no such card does a simple
+    /// policy choose. So a choice is judged by what it would have changed in *this* hand, and your
+    /// real play is judged by your real result.
+    public static func reviewHand(handStart: GameState, tricks: [Trick], seat: Int, names: [String],
+                                  threshold: Int = 3, limit: Int = 3) -> HandReview {
+        let rules = handStart.rules
+        let actual = Scoring.handResult(tricks: tricks, rules: rules)
+        let mine = actual.scoreDeltas[seat]
+        let plans = (0..<4).map { s in tricks.flatMap(\.plays).filter { $0.seat == s }.map(\.card) }
+        var used = [0, 0, 0, 0]
+
+        var state = handStart
+        var insights: [Insight] = []
+        var moonChance: (trick: Int, card: Card)?
+        var moonStopper: (trick: Int, card: Card)?
+        var signals = MoonSignals()
+
+        for (index, trick) in tricks.enumerated() {
+            for play in trick.plays {
+                if play.seat == seat {
+                    let options = state.legalPlays(for: seat)
+                    signals.record(play: play.card, options: options, trick: trick, index: index,
+                                   state: state, seat: seat)
+                    if options.count > 1 {
+                        let remaining = (0..<4).map { Array(plans[$0][used[$0]...]) }
+                        var outcomes: [(card: Card, result: HandResult, tricks: [Trick])] = []
+                        for option in options where option != play.card {
+                            var sim = state
+                            try! sim.apply(.play(seat: seat, card: option))
+                            replay(&sim, plans: remaining)
+                            outcomes.append((option, sim.handHistory.last!, sim.completedTricks))
+                        }
+                        if moonChance == nil, actual.moonShooter != seat,
+                           let shot = outcomes.first(where: { $0.result.moonShooter == seat }) {
+                            moonChance = (index + 1, shot.card)
+                        }
+                        if moonStopper == nil, let shooter = actual.moonShooter, shooter != seat,
+                           let stop = outcomes.filter({ $0.result.moonShooter == nil })
+                            .min(by: { $0.result.scoreDeltas[seat] < $1.result.scoreDeltas[seat] }) {
+                            moonStopper = (index + 1, stop.card)
+                        }
+                        let principles = Principles.detect(state: state, seat: seat, names: names)
+                        // Best alternative: fewest points; ties go to a card a principle explains.
+                        // It must also be better against the table, so a card that saves you a few points
+                        // but hands someone else (or costs you) a moon shot never counts.
+                        if let best = outcomes.filter({ relative($0.result, seat) < relative(actual, seat) }).min(by: { a, b in
+                            let pa = a.result.scoreDeltas[seat], pb = b.result.scoreDeltas[seat]
+                            if pa != pb { return pa < pb }
+                            return Principles.score(a.card, in: principles) > Principles.score(b.card, in: principles)
+                        }), mine - best.result.scoreDeltas[seat] >= threshold {
+                            let outcome = outcomeText(actual: (actual, tricks), alternative: (best.result, best.tricks),
+                                                      seat: seat, names: names, rules: rules)
+                            let why = Principles.strongest(for: best.card, in: principles)?.reason(for: best.card)
+                            insights.append(Insight(
+                                trickNumber: index + 1, played: play.card, better: best.card,
+                                pointsSaved: mine - best.result.scoreDeltas[seat],
+                                reason: [why, outcome].compactMap { $0 }.joined(separator: " ")))
+                        }
+                    }
+                }
+                try! state.apply(.play(seat: play.seat, card: play.card))
+                used[play.seat] += 1
+            }
+        }
+        // One note per lesson: the same better card at several tricks (keeping the Q♠ three times running)
+        // is one idea; keep its biggest (then earliest) instance.
+        var lessons: [Card: Insight] = [:]
+        for insight in insights {
+            if let seen = lessons[insight.better], seen.pointsSaved >= insight.pointsSaved { continue }
+            lessons[insight.better] = insight
+        }
+        let top = lessons.values.sorted { $0.pointsSaved != $1.pointsSaved ? $0.pointsSaved > $1.pointsSaved : $0.trickNumber < $1.trickNumber }
+            .prefix(limit).sorted { $0.trickNumber < $1.trickNumber }
+        let moon = moonReview(seat: seat, names: names, handStart: handStart, tricks: tricks, actual: actual,
+                              signals: signals, chance: moonChance, stopper: moonStopper, insights: Array(top))
+        return HandReview(insights: Array(top), moon: moon)
+    }
+
+    /// The insights alone (see `reviewHand`).
+    public static func review(handStart: GameState, tricks: [Trick], seat: Int, names: [String],
+                              threshold: Int = 3, limit: Int = 3) -> [Insight] {
+        reviewHand(handStart: handStart, tricks: tricks, seat: seat, names: names,
+                   threshold: threshold, limit: limit).insights
+    }
+
+    /// Your points minus the others' average: what a moon shot changes even when your own score doesn't.
+    static func relative(_ result: HandResult, _ seat: Int) -> Double {
+        let others = (0..<4).filter { $0 != seat }.map { Double(result.scoreDeltas[$0]) }
+        return Double(result.scoreDeltas[seat]) - others.reduce(0, +) / 3
+    }
+
+    /// Finishes the hand with each seat playing its next planned card that's still legal
+    /// (falling back to the simple policy when none is).
+    static func replay(_ sim: inout GameState, plans: [[Card]]) {
+        var queue = plans
+        while sim.phase == .playing, let seat = sim.turn {
+            let legal = Set(sim.legalPlays(for: seat))
+            let card = queue[seat].first(where: legal.contains) ?? Rollout.choose(sim, seat: seat)
+            queue[seat].removeAll { $0 == card }
+            try! sim.apply(.play(seat: seat, card: card))
+        }
+    }
+
+    /// What the better card would have changed, in plain words.
+    static func outcomeText(actual: (result: HandResult, tricks: [Trick]), alternative: (result: HandResult, tricks: [Trick]),
+                            seat: Int, names: [String], rules: RuleSet) -> String {
+        if alternative.result.moonShooter == seat, actual.result.moonShooter != seat {
+            return "You'd have shot the moon."
+        }
+        if let shooter = actual.result.moonShooter, shooter != seat, alternative.result.moonShooter == nil {
+            return "That would have stopped \(names[shooter])'s moon shot."
+        }
+        func taken(_ tricks: [Trick]) -> [Card] { tricks.filter { $0.winner == seat }.flatMap(\.cards) }
+        let had = taken(actual.tricks), would = taken(alternative.tricks)
+        var parts: [String] = []
+        if had.contains(.queenOfSpades), !would.contains(.queenOfSpades) {
+            let trick = actual.tricks.firstIndex { $0.cards.contains(.queenOfSpades) }! + 1
+            parts.append("avoided taking the Q♠ (trick \(trick))")
+        }
+        let fewerHearts = had.filter { $0.suit == .hearts }.count - would.filter { $0.suit == .hearts }.count
+        if fewerHearts > 0 {
+            parts.append("taken \(fewerHearts) fewer heart\(fewerHearts == 1 ? "" : "s")")
+        }
+        if rules.jackOfDiamonds, would.contains(.jackOfDiamonds), !had.contains(.jackOfDiamonds) {
+            parts.append("won the J♦")
+        }
+        let saved = actual.result.scoreDeltas[seat] - alternative.result.scoreDeltas[seat]
+        guard !parts.isEmpty else { return "You'd have taken \(saved) fewer points by the end of the hand." }
+        let joined = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
+        return "You'd have \(joined)."
+    }
+}
+
+/// Evidence, gathered play by play, that a player was going for the moon.
+struct MoonSignals {
+    /// Tricks (1-based) where you won points you could have ducked, while the moon was still possible.
+    var grabs: [Int] = []
+    /// Tricks where you could have thrown away the Q♠ but kept it, while the moon was still possible,
+    /// with who was winning the trick (who would have taken her).
+    var keptQueen: [(trick: Int, winner: Int)] = []
+    /// Tricks where you led a high heart (10 or better) when you didn't have to, while the moon was still possible.
+    var highHeartLeads: [Int] = []
+    /// Tricks where you won points you could have ducked after your moon was already over.
+    var grabsAfterStop: [Int] = []
+
+    /// Two or more moon-style choices. (The caller also requires points collected while it was possible.)
+    var count: Int { grabs.count + keptQueen.count + highHeartLeads.count }
+
+    mutating func record(play card: Card, options: [Card], trick: Trick, index: Int, state: GameState, seat: Int) {
+        let alive = Moon.isAlive(for: seat, tricks: state.completedTricks)
+        let others = trick.plays.filter { $0.seat != seat }
+        let lead = trick.leadSuit!
+        func winner(with mine: Card) -> Int? {
+            let lead = trick.leader == seat ? mine.suit : lead
+            let plays = trick.plays.map { $0.seat == seat ? Play(seat: seat, card: mine) : $0 }
+            return plays.filter { $0.card.suit == lead }.max { $0.card.rank < $1.card.rank }?.seat
+        }
+        if trick.winner == seat, trick.cards.contains(where: \.isPenalty) {
+            // Could another card (same suit when you led, so the others' cards still fit) have lost it?
+            let alternatives = options.filter { $0 != card && (trick.leader != seat || $0.suit == card.suit) }
+            if alternatives.contains(where: { winner(with: $0) != seat }) {
+                if alive { grabs.append(index + 1) } else { grabsAfterStop.append(index + 1) }
+            }
+        }
+        if alive, card.suit != lead, card != .queenOfSpades, options.contains(.queenOfSpades),
+           !others.isEmpty, let winner = trick.winner, winner != seat {
+            keptQueen.append((index + 1, winner))
+        }
+        if alive, trick.leader == seat, card.suit == .hearts, card.rank >= .ten,
+           options.contains(where: { $0.suit != .hearts }) {
+            highHeartLeads.append(index + 1)
+        }
+    }
+}
+
+extension Coach {
+    static func moonReview(seat: Int, names: [String], handStart: GameState, tricks: [Trick], actual: HandResult,
+                           signals: MoonSignals, chance: (trick: Int, card: Card)?, stopper: (trick: Int, card: Card)?,
+                           insights: [Insight]) -> MoonReview? {
+        // An opponent shot the moon: could you have stopped it?
+        if let shooter = actual.moonShooter, shooter != seat {
+            let who = names[shooter]
+            var lines: [String] = []
+            if let stopper {
+                lines.append("You could have stopped it: the \(stopper.card) on trick \(stopper.trick) would have kept a point away from \(who).")
+            } else {
+                lines.append("None of your cards could have stopped it this time.")
+            }
+            lines.append("When one player has taken every point, take a trick with a point in it, or throw a heart on someone else's trick. One point ends the moon shot.")
+            return MoonReview(headline: "Stopping \(who)'s moon", points: lines)
+        }
+        // You shot it: the hand summary already celebrates.
+        if actual.moonShooter == seat { return nil }
+
+        let taken = Moon.penaltyTaken(tricks)[seat]
+        let stop = Moon.stop(for: seat, tricks: tricks)
+        let takenWhileAlive = Moon.penaltyTaken(Array(tricks.prefix(stop?.trickIndex ?? tricks.count)))[seat]
+        let attempted = signals.count >= 2 && takenWhileAlive >= 4
+        guard attempted || taken >= 13 else {
+            if let chance {
+                return MoonReview(headline: "A moon shot was within reach", points: [
+                    "Playing the \(chance.card) on trick \(chance.trick) would have let you take every point.",
+                ])
+            }
+            return nil
+        }
+
+        var lines: [String] = []
+        if let stop {
+            lines.append(describe(stop, tricks: tricks, names: names))
+        }
+        // The gamble that cost the most: keeping the Q♠ instead of dumping it.
+        let tookQueen = tricks.contains { $0.winner == seat && $0.cards.contains(.queenOfSpades) }
+        if tookQueen, let kept = signals.keptQueen.first {
+            lines.append("You kept the Q♠ on trick \(kept.trick) when you could have dumped it on \(names[kept.winner]). When the moon fell through, that cost you 13 points.")
+        }
+        // Moon shots need the top hearts; say which ones you were missing.
+        let startingHearts = handStart.hands[seat].filter { $0.suit == .hearts }
+        let myTop = startingHearts.map(\.rank).max()
+        let missing = Rank.allCases.reversed().map { Card($0, .hearts) }
+            .filter { card in !startingHearts.contains(card) && (myTop.map { card.rank > $0 } ?? true) }
+        if !missing.isEmpty, taken < 13 {
+            lines.append("Moon shots usually need the top hearts, and you didn't have the \(listed(Array(missing.prefix(2)))).")
+        }
+        if let chance {
+            lines.append("The \(chance.card) on trick \(chance.trick) would have kept it alive and gotten you there.")
+        }
+        if !signals.grabsAfterStop.isEmpty {
+            let list = signals.grabsAfterStop.map(String.init)
+            let tricksText = list.count == 1 ? "trick \(list[0])" : "tricks " + list.dropLast().joined(separator: ", ") + " and " + list.last!
+            lines.append("Once the moon was off, you still won points you could have avoided (\(tricksText)). Switch to ducking as soon as someone else takes a point.")
+        }
+        lines.append("You ended up with \(Self.points(actual.scoreDeltas[seat])).")
+        if !(tookQueen && !signals.keptQueen.isEmpty), let best = insights.max(by: { $0.pointsSaved < $1.pointsSaved }) {
+            lines.append("Your best way out: the \(best.better) on trick \(best.trickNumber) would have saved \(Self.points(best.pointsSaved)).")
+        }
+        let headline = taken == 13 ? "So close to the moon!" : "Your moon shot fell short"
+        return MoonReview(headline: headline, points: lines)
+    }
+
+    /// "1 point" / "N points".
+    static func points(_ n: Int) -> String { n == 1 ? "1 point" : "\(n) points" }
+
+    /// How the moon shot ended, in one sentence.
+    static func describe(_ stop: Moon.Stop, tricks: [Trick], names: [String]) -> String {
+        let trick = tricks[stop.trickIndex]
+        let number = stop.trickIndex + 1
+        let winner = names[stop.winner]
+        if let thrower = stop.discarders.first(where: { $0 != stop.winner }), let lead = trick.leadSuit {
+            let card = trick.plays.first { $0.seat == thrower }!.card
+            return "On trick \(number), \(names[thrower]) had no \(lead.name) and threw the \(card) on \(winner)'s trick. That ended the moon shot."
+        }
+        let others = stop.penaltyCards.filter { $0 != stop.winningCard }
+        if others.isEmpty {
+            return "On trick \(number), \(winner) won with the \(stop.winningCard). That one point ended the moon shot."
+        }
+        let also = stop.winningCard.isPenalty ? "also took" : "took"
+        return "On trick \(number), \(winner) won with the \(stop.winningCard) and \(also) the \(listed(others)). That ended the moon shot."
+    }
+}

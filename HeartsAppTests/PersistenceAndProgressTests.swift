@@ -200,7 +200,7 @@ struct PersistenceAndProgressTests {
         await on.settle()
         await on.passThree()
         await on.playOutHand()
-        #expect(on.handReview.count <= 3)
+        #expect(on.handReview.insights.count <= 3)
 
         let defaults = freshDefaults()
         defaults.set(false, forKey: "coach.enabled")
