@@ -331,13 +331,15 @@ struct MoonCoachTests {
             for line in lines + review.insights.map(\.reason) {
                 #expect(!line.contains("would have let you"), "\(line)")
                 #expect(!line.contains("gotten you there"), "\(line)")
-                if line.contains("set up a moon shot") || line.contains("kept it alive") || line.contains("shot the moon:") {
-                    #expect(line.contains("If the others had played the same cards"), "\(line)")
+                if line.contains("let you shoot the moon") || line.contains("kept it alive") || line.contains("shot the moon.") {
+                    #expect(line.lowercased().contains("if the others had played the same cards"), "\(line)")
+                    #expect(!line.contains(":"), "reads as sentences, not a colon tacked on: \(line)")
                     seen += 1
                 }
             }
             for insight in review.insights where insight.shootsMoon {
-                #expect(insight.reason.contains("26 points to each of them instead of you"))
+                #expect(insight.reason.hasSuffix("If the others had played the same cards, you'd have shot the moon."))
+                #expect(!insight.reason.contains("26"), "no payoff explanation")
                 // Said once: the moon section doesn't also name this play.
                 #expect(!lines.contains { $0.contains("\(insight.better) on trick \(insight.trickNumber) ") })
             }
@@ -347,12 +349,48 @@ struct MoonCoachTests {
                 #expect(!moonPlays.contains { wayOut.contains("\($0.better) on trick \($0.trickNumber) ") })
             }
         }
-        #expect(seen >= 2, "expected missed-moon notes in these deals (seeds 165, 168, 211)")
+        // Seeds 165 and 168 were lucky replays for hands with no moon in them; only 211 (a real attempt) remains.
+        #expect(seen >= 1, "expected a missed-moon note in these deals (seed 211)")
     }
 
-    @Test func moonPayoffFollowsTheRules() {
-        #expect(Coach.moonPayoff(.standard) == "26 points to each of them instead of you")
-        #expect(Coach.moonPayoff(RuleSet(moonStyle: .subtractFromSelf)) == "−26 points for you")
+    /// Reported: "playing the 2♠ on trick 2 could have let you shoot the moon" for a hand with no moon
+    /// in it. A missed-moon note needs a hand that could shoot (or a real attempt).
+    @Test func missedMoonNotesNeedAMoonCapableHand() {
+        var notes = 0
+        for seed in UInt64(0)..<400 {
+            var state = GameState(seed: seed)
+            state.debugSetHands(state.hands)
+            let start = state
+            playOut(&state, bots: [SolidBot(), SolidBot(), SolidBot(), SolidBot()], seed: seed)
+            let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+            let mentionsYourMoon = review.moon?.headline == "A moon shot was within reach"
+                || review.insights.contains(where: \.shootsMoon)
+            if mentionsYourMoon {
+                notes += 1
+                #expect(Moon.couldShoot(start.hands[0]), "seed \(seed): moon note for \(start.hands[0])")
+            }
+        }
+        _ = notes // every note checked above; aMoonCapableHandStillHearsAboutAMissedMoon covers notes that remain
+    }
+
+    /// A hand that can shoot still gets told when the moon was there (found by scanning deals).
+    @Test(arguments: [UInt64(1016), 1732])
+    func aMoonCapableHandStillHearsAboutAMissedMoon(seed: UInt64) {
+        var state = GameState(seed: seed)
+        state.debugSetHands(state.hands)
+        let start = state
+        #expect(Moon.couldShoot(start.hands[0]))
+        playOut(&state, bots: [SolidBot(), SolidBot(), SolidBot(), SolidBot()], seed: seed)
+        let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+        #expect(review.moon?.headline == "A moon shot was within reach")
+        #expect(review.moon?.points.first?.hasSuffix("could have let you shoot the moon, if the others had played the same cards.") == true)
+    }
+
+    @Test func moonCapableHands() {
+        #expect(Moon.couldShoot(c("Ah Kh Qh 9h 8h 2c 3c 4c 5c 6c 7c 8c 9c")), "A♥ with high hearts and five of them")
+        #expect(Moon.couldShoot(c("Kh Qh 9h 8h 7h 6h 2c 3c 4c 5c 6c 7c 8c")), "six hearts, two high")
+        #expect(!Moon.couldShoot(c("Ah 9h 8h 2c 3c 4c 5c 6c 7c 8c 9c 2s 3s")), "too few hearts")
+        #expect(!Moon.couldShoot(c("2s As Ks 2d 3d 4d 5d 2h 3h 4h 2c 3c 4c")), "low hearts")
     }
 
     /// Taking 13 of the 14 point cards gets "So close".

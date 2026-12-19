@@ -9,6 +9,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "HeartsEngine"),
-        .testTarget(name: "HeartsEngineTests", dependencies: ["HeartsEngine"]),
+        // HintReports holds JSON files sent from the app's "Seems wrong?" button; tests read them by path.
+        .testTarget(name: "HeartsEngineTests", dependencies: ["HeartsEngine"], exclude: ["HintReports"]),
     ]
 )

@@ -97,6 +97,14 @@ extension Coach {
                 used[play.seat] += 1
             }
         }
+        // "You could have shot the moon" only for a hand that really had one, or when you went for it.
+        // Otherwise it's a lucky replay (the others' real cards happening to fall your way).
+        let moonPlausible = wentForMoon(signals: signals, tricks: tricks, seat: seat)
+            || Moon.penaltyTaken(tricks)[seat] >= 13 || Moon.couldShoot(handStart.hands[seat])
+        if !moonPlausible {
+            insights.removeAll(where: \.shootsMoon)
+            moonChance = nil
+        }
         // One note per lesson: the same better card at several tricks (keeping the Q♠ three times running)
         // is one idea; keep its biggest (then earliest) instance.
         // Every card that would have led to a moon shot is the same lesson too: keep the earliest.
@@ -153,16 +161,13 @@ extension Coach {
     }
 
     /// What a moon shot of yours is worth, in words.
-    static func moonPayoff(_ rules: RuleSet) -> String {
-        rules.moonStyle == .addToOthers ? "26 points to each of them instead of you" : "−26 points for you"
-    }
-
     /// What the better card would have changed, in plain words.
     static func outcomeText(actual: (result: HandResult, tricks: [Trick]), alternative: (result: HandResult, tricks: [Trick]),
                             seat: Int, names: [String], rules: RuleSet) -> String {
         // Moon claims depend on everyone else playing the same cards; say so rather than promise it.
         if alternative.result.moonShooter == seat, actual.result.moonShooter != seat {
-            return "If the others had played the same cards, you'd have shot the moon: \(moonPayoff(rules))."
+            // No payoff explanation: players know what the moon is worth.
+            return "If the others had played the same cards, you'd have shot the moon."
         }
         if let shooter = actual.result.moonShooter, shooter != seat, alternative.result.moonShooter == nil {
             return "If the others had played the same cards, that would have stopped \(names[shooter])'s moon shot."
@@ -251,12 +256,10 @@ extension Coach {
 
         let taken = Moon.penaltyTaken(tricks)[seat]
         let stop = Moon.stop(for: seat, tricks: tricks)
-        let takenWhileAlive = Moon.penaltyTaken(Array(tricks.prefix(stop?.trickIndex ?? tricks.count)))[seat]
-        let attempted = signals.count >= 2 && takenWhileAlive >= 4
-        guard attempted || taken >= 13 else {
+        guard wentForMoon(signals: signals, tricks: tricks, seat: seat) || taken >= 13 else {
             if let chance {
                 return MoonReview(headline: "A moon shot was within reach", points: [
-                    "Playing the \(chance.card) on trick \(chance.trick) could have set up a moon shot. If the others had played the same cards, you'd have taken every point: \(moonPayoff(handStart.rules)).",
+                    "Playing the \(chance.card) on trick \(chance.trick) could have let you shoot the moon, if the others had played the same cards.",
                 ])
             }
             return nil
@@ -295,6 +298,13 @@ extension Coach {
         }
         let headline = taken == 13 ? "So close to the moon!" : "Your moon shot fell short"
         return MoonReview(headline: headline, points: lines)
+    }
+
+    /// Two or more moon-style choices, with points collected while the moon was still possible.
+    static func wentForMoon(signals: MoonSignals, tricks: [Trick], seat: Int) -> Bool {
+        let stop = Moon.stop(for: seat, tricks: tricks)
+        let takenWhileAlive = Moon.penaltyTaken(Array(tricks.prefix(stop?.trickIndex ?? tricks.count)))[seat]
+        return signals.count >= 2 && takenWhileAlive >= 4
     }
 
     /// "1 point" / "N points".

@@ -84,11 +84,15 @@ public enum Moon {
         let taken = penaltyTaken(state.completedTricks)[seat]
         if taken >= penaltyCardCount { return false } // already shot it: nothing left to decide
         if taken >= 2 { return true }
-        // A strong hand: the top hearts and plenty of them.
-        let hearts = state.hands[seat].filter { $0.suit == .hearts }
+        return couldShoot(state.hands[seat])
+    }
+
+    /// A hand with a real moon shot in it: the A♥ with high hearts and plenty of them, or a moonish hand.
+    static func couldShoot(_ hand: [Card]) -> Bool {
+        let hearts = hand.filter { $0.suit == .hearts }
         let topHearts = hearts.filter { $0.rank >= .queen }.count
         if hearts.contains(Card(.ace, .hearts)) && topHearts >= 2 && hearts.count >= 5 { return true }
-        return looksMoonish(state.hands[seat])
+        return looksMoonish(hand)
     }
 
     /// A hand that tempts a moon shot: lots of hearts, with high ones.

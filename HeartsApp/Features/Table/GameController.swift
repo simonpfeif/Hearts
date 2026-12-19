@@ -177,6 +177,14 @@ final class GameController {
     /// so play doesn't begin the instant the cards land.
     private(set) var awaitingHoldStart = false
 
+    /// A "Seems wrong?" report for the hint on screen: this exact position, the hint and the player's note.
+    func hintReport(note: String, now: Date = .now) -> HintReport? {
+        guard let hint else { return nil }
+        return HintReport(appVersion: AppEnvironment.appVersion, created: now.ISO8601Format(),
+                          note: note.trimmingCharacters(in: .whitespacesAndNewlines), seat: Self.you,
+                          names: players.map(\.name), state: state, hint: hint)
+    }
+
     /// Start a no-pass hand.
     func startRound() {
         guard awaitingHoldStart else { return }

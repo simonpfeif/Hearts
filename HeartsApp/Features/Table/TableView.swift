@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 import HeartsEngine
 
 struct TableView: View {
     @State var game: GameController
+    @Environment(\.openURL) private var openURL
     var onExit: () -> Void
     var onPlayAgain: () -> Void
     @Namespace private var cardSpace
@@ -30,12 +32,20 @@ struct TableView: View {
                     SeatView(player: game.players[3], game: game)
                 }
                 .padding(.horizontal, 8)
-                Spacer(minLength: 0)
-                if let hint = game.hint {
-                    HintBubble(hint: hint, rules: game.state.rules) { game.requestHint() }
-                        .padding(.horizontal, 20)
-                        .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
-                }
+                // The hint floats over this free space instead of taking room in the layout, so a long
+                // hint never pushes your hand down (it may overlap the table above it).
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if let hint = game.hint {
+                            HintBubble(hint: hint, rules: game.state.rules,
+                                       onReport: AppEnvironment.showsHintReports ? { reportHint() } : nil) {
+                                game.requestHint()
+                            }
+                            .padding(.horizontal, 20)
+                            .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
+                        }
+                    }
                 statusArea
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .trailing) {
@@ -81,7 +91,16 @@ struct TableView: View {
             }
         }
         .animation(Theme.bouncy, value: game.showHandSummary)
+
         .onAppear { game.start() }
+    }
+
+    /// TESTING ONLY (remove before release): open a pre-filled GitHub issue for the hint on screen.
+    private func reportHint() {
+        guard let report = game.hintReport(note: "") else { return }
+        let link = HintReportLink.link(for: report)
+        if let position = link.clipboard { UIPasteboard.general.string = position }
+        openURL(link.url)
     }
 
     private var topBar: some View {
@@ -500,6 +519,8 @@ struct HintButton: View {
 struct HintBubble: View {
     let hint: Hint
     let rules: RuleSet
+    /// Shows a "Seems wrong?" button (Xcode and TestFlight builds).
+    var onReport: (() -> Void)? = nil
     var onDismiss: () -> Void
     @State private var showMoonInfo = false
 
@@ -519,6 +540,7 @@ struct HintBubble: View {
     var body: some View {
         let texts = texts
         HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
             Image(systemName: "lightbulb.fill")
                 .foregroundStyle(Theme.gold)
                 .font(.rounded(16, .bold))
@@ -538,11 +560,29 @@ struct HintBubble: View {
             .tint(.indigo)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            }
+            // Tapping the hint dismisses it; tapping the flag must not.
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onDismiss)
+            // A corner flag, not an extra row.
+            if let onReport {
+                Button(action: onReport) {
+                    Image(systemName: "flag")
+                        .font(.rounded(13, .semibold))
+                        .foregroundStyle(Theme.ink.opacity(0.4))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, -6)
+                .padding(.trailing, -6)
+                .accessibilityLabel("Seems wrong? Report this hint")
+                .accessibilityIdentifier("table.reportHint")
+            }
         }
         .padding(14)
         .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
-        .onTapGesture(perform: onDismiss)
         .environment(\.openURL, OpenURLAction { url in
             guard url == moonInfoURL else { return .systemAction }
             showMoonInfo = true

@@ -1,5 +1,5 @@
 /// A suggestion from the coach: which card(s) and why.
-public struct Hint: Hashable, Sendable {
+public struct Hint: Hashable, Sendable, Codable {
     public let cards: [Card]
     /// The main point, one or two short sentences.
     public let reason: String
@@ -95,7 +95,7 @@ public enum Coach {
         }!
         let group = equivalents(of: pick.card, among: options, state: state)
 
-        let reason = reasonFor(pick, principles: principles)
+        let reason = reasonFor(pick, principles: principles, state: state)
         var details: [String] = moonOver(state: state, seat: seat, names: names)
             + moonEndsThisTrick(state: state, seat: seat, pick: pick.card)
         if let moonLine { details += moonDoubts(moonLine, state: state, seat: seat, pick: pick.card) }
@@ -117,18 +117,48 @@ public enum Coach {
     }
 
     /// The reason for a hinted card: its principle, unless what the search measured contradicts it.
-    static func reasonFor(_ pick: CardAnalysis, principles: [Principle]) -> String {
-        if let principle = Principles.strongest(for: pick.card, in: principles) {
+    static func reasonFor(_ pick: CardAnalysis, principles: [Principle], state: GameState? = nil) -> String {
+        let card = pick.card
+        let sure = state.map { certainlyWins(card, state: $0) } ?? false
+        if let principle = Principles.strongest(for: card, in: principles) {
             // These reasons promise someone else wins the trick; don't say that if they usually won't.
             let promisesLosing: Set<PrincipleKind> = [.safeLowLead, .leadLowHeart, .duck, .cantDuckPlayLow]
-            if !(promisesLosing.contains(principle.kind) && pick.winsTrick > 0.6) {
-                return principle.reason(for: pick.card)
+            if !(promisesLosing.contains(principle.kind) && (pick.winsTrick > 0.6 || sure)) {
+                return principle.reason(for: card)
             }
         }
-        if pick.winsTrick > 0.6 {
-            return "Play the \(pick.card). It will probably win this trick, but this is a cheap trick to take."
+        guard pick.winsTrick > 0.6 || sure else { return "Play the \(card). It's your safest option here." }
+        guard let state else { return "Play the \(card). It will probably win this trick." }
+        let (worth, hasPoints) = pointsText(state, adding: card)
+        // ", but it's only 4 points." / ", and there are no points in it so far."
+        let tail = (hasPoints ? ", but " : ", and ") + worth
+        guard sure else { return "Play the \(card). It will probably win this trick" + tail }
+        // Certain: say so. When every card you can play wins it, there's nothing to choose but which.
+        let forced = state.legalPlays(for: state.turn ?? 0).allSatisfy { certainlyWins($0, state: state) }
+        if forced {
+            return "You can't avoid winning this trick, so play the \(card). " + worth.prefix(1).uppercased() + worth.dropFirst()
         }
-        return "Play the \(pick.card). It's your safest option here."
+        return "Play the \(card). It wins this trick" + tail
+    }
+
+    /// True when `card` is sure to win the trick in play: it beats everything played in the led suit
+    /// (or leads it), and no card still out in that suit is higher. Off-suit cards can't win.
+    static func certainlyWins(_ card: Card, state: GameState) -> Bool {
+        guard let seat = state.turn, let trick = state.currentTrick else { return false }
+        if let lead = trick.leadSuit {
+            guard card.suit == lead, let winner = TrickMath.winningCard(trick), card.rank > winner.rank else { return false }
+            if trick.plays.count == 3 { return true }
+        }
+        return MoonPolicy.isBoss(card, state: state, seat: seat)
+    }
+
+    /// "it's only 4 points." / "there are no points in it so far.", counting the card you'd add.
+    static func pointsText(_ state: GameState, adding card: Card) -> (text: String, hasPoints: Bool) {
+        let trick = state.currentTrick
+        let points = (trick?.points(rules: state.rules) ?? 0) + card.points(rules: state.rules)
+        let complete = trick?.plays.count == 3
+        if points <= 0 { return (complete ? "there are no points in it." : "there are no points in it so far.", false) }
+        return ("it's only \(points == 1 ? "1 point" : "\(points) points").", true)
     }
 
     /// Cards that play exactly alike: same suit, with nothing still in play between them

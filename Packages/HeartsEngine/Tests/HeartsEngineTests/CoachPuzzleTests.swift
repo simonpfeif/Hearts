@@ -154,6 +154,34 @@ struct CoachPuzzleTests {
         #expect(Coach.equivalents(of: .queenOfSpades, among: c("Js Qs Ks"), state: state) == [.queenOfSpades])
     }
 
+    /// Reported (screenshot): playing last with only higher cards, the hint said it "will probably win".
+    /// It's certain: say so, and say what the trick is worth instead of "a cheap trick".
+    @Test func lastToPlayWithOnlyWinnersIsCertain() throws {
+        let state = try position(
+            me: "3c 6c 7c 2s 3s 4s 5s 6s 7s 8s 9s 10s Js",
+            fixed: [1: "Kc 4c", 2: "2c 5c", 3: "2d 2h"], void: [3: [.clubs]],
+            plays: [(2, "2c"), (3, "2d"), (0, "3c"), (1, "Kc"), (1, "4c"), (2, "5c"), (3, "2h")])
+        let six = CardAnalysis(card: c("6c")[0], value: 0, expectedPoints: 1, takesQueen: 0, winsTrick: 1)
+        #expect(Coach.certainlyWins(c("6c")[0], state: state))
+        #expect(Coach.reasonFor(six, principles: [], state: state)
+            == "You can't avoid winning this trick, so play the 6♣. It's only 1 point.")
+        let h = hint(state)
+        #expect(h.reason.hasPrefix("You can't avoid winning this trick, so play the "), "\(h.reason)")
+        #expect(!h.reason.contains("probably") && !h.reason.contains("cheap"))
+    }
+
+    @Test func aSureWinnerThatYouCouldAvoidSaysWinsNotProbably() throws {
+        // You win trick 1 with the A♣ and lead. The A♦ can't be beaten; the 3♦ can.
+        let state = try position(me: "Ac Ad 3d 2s 3s 4s 5s 6s 7s 8s 9s 10s Js", fixed: [1: "2c", 2: "3c", 3: "4c"],
+                                 plays: [(1, "2c"), (2, "3c"), (3, "4c"), (0, "Ac")])
+        // You won trick 1 and lead now; the A♦ is the top diamond.
+        let lead = CardAnalysis(card: c("Ad")[0], value: 0, expectedPoints: 0, takesQueen: 0, winsTrick: 1)
+        #expect(Coach.certainlyWins(c("Ad")[0], state: state))
+        #expect(!Coach.certainlyWins(c("3d")[0], state: state))
+        #expect(Coach.reasonFor(lead, principles: [], state: state)
+            == "Play the A♦. It wins this trick, and there are no points in it so far.")
+    }
+
     @Test func reasonNeverPromisesLosingATrickYouUsuallyWin() {
         let duck = Principle(kind: .safeLowLead, cards: [Card(.nine, .diamonds)], priority: 50) { _ in
             "someone else will probably win the trick"

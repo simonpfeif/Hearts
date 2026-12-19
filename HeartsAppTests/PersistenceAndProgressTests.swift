@@ -326,3 +326,69 @@ struct EnvironmentTests {
         #expect(queen?.foregroundColor != nil)
     }
 }
+
+@MainActor @Suite struct HintReportAppTests {
+    @Test func noHintNoReport() {
+        let game = makeGame()
+        #expect(game.hintReport(note: "x") == nil)
+    }
+
+    @Test func aReportCapturesThePositionTheHintAndTheNote() async throws {
+        let game = makeGame(seed: youHoldTwoOfClubs)
+        game.start()
+        await game.settle()
+        game.requestHint()
+        await game.settle()
+        let hint = try #require(game.hint)
+        let report = try #require(game.hintReport(note: "  I'm last, it wins for sure \n"))
+        #expect(report.note == "I'm last, it wins for sure")
+        #expect(report.hint == hint)
+        #expect(report.state == game.state)
+        #expect(report.seat == GameController.you)
+        #expect(report.names == game.players.map(\.name))
+        #expect(report.format == HintReport.currentFormat)
+
+    }
+
+    /// The GitHub issue link carries the exact position, and the tests can read it back from the issue.
+    @Test func theIssueLinkCarriesThePosition() async throws {
+        let game = makeGame(seed: youHoldTwoOfClubs)
+        game.start()
+        await game.settle()
+        game.requestHint()
+        await game.settle()
+        let report = try #require(game.hintReport(note: ""))
+        let link = HintReportLink.link(for: report)
+        #expect(link.clipboard == nil, "a passing-time position fits in the link")
+        let text = link.url.absoluteString
+        #expect(text.hasPrefix("https://github.com/simonpfeif/Hearts/issues/new?title=Hint%20report"))
+        #expect(text.count <= HintReportLink.maxLength)
+        #expect(!text.contains("+"), "base64 + must be escaped or GitHub reads it as a space")
+        // What GitHub puts in the issue body is the decoded body; the report comes back from it exactly.
+        let components = try #require(URLComponents(url: link.url, resolvingAgainstBaseURL: false))
+        let body = try #require(components.queryItems?.first { $0.name == "body" }?.value)
+        #expect(body.hasPrefix("**What seems wrong?**"))
+        #expect(body.contains("**The coach said:** \(report.hint.reason)"))
+        #expect(HintReportLink.report(fromIssueBody: body) == report)
+    }
+
+    @Test func aPositionTooLongForTheLinkGoesToTheClipboard() async throws {
+        let game = makeGame(seed: youHoldTwoOfClubs)
+        game.start()
+        await game.settle()
+        game.requestHint()
+        await game.settle()
+        var report = try #require(game.hintReport(note: ""))
+        report.note = String(repeating: "much too long ", count: 600)
+        let link = HintReportLink.link(for: report)
+        let position = try #require(link.clipboard)
+        #expect(link.url.absoluteString.count <= HintReportLink.maxLength)
+        #expect(link.url.absoluteString.contains("paste%20the%20position"))
+        #expect(HintReportLink.report(fromIssueBody: "```hint-report\n\(position)\n```") == report)
+    }
+
+    @Test func reportsShowInDebugBuilds() {
+        #expect(AppEnvironment.showsHintReports)
+        #expect(AppEnvironment.appVersion.contains("("))
+    }
+}

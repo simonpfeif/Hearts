@@ -241,6 +241,23 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(bubble.exists, "tapping the link must not close the hint")
     }
 
+    /// TESTING ONLY feature: the flag on a hint opens a pre-filled GitHub issue in Safari.
+    func testReportingAHintOpensAGitHubIssue() {
+        launch()
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+        let hint = waitFor(element("table.hint"))
+        expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: hint)
+        waitForExpectations(timeout: 5)
+        hint.tap()
+        waitFor(element("table.hintBubble"), timeout: 15)
+        waitFor(element("table.reportHint")).tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 15), "the flag should open the issue in Safari")
+        app.activate()
+        XCTAssertTrue(element("table.hintBubble").waitForExistence(timeout: 5), "the hint is still there when you come back")
+    }
+
     func testSettingsArePersisted() {
         launch()
         waitFor(element("home.settings")).tap()

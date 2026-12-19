@@ -36,6 +36,24 @@ enum AppEnvironment {
         return isUITest ? 0.15 : 1
     }
 
+    /// TESTING ONLY (remove before release): the "Seems wrong?" flag on hints, which opens a GitHub
+    /// issue. Shown in Xcode builds and TestFlight, never to App Store players.
+    static let showsHintReports: Bool = {
+        #if DEBUG
+        return true
+        #else
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }()
+
+    /// "1.0 (12)", for reports.
+    static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+
     /// Clears the UI test sandbox. Called once at launch.
     static func resetUITestStateIfNeeded() {
         guard isUITest, !arguments.contains("-keepState") else { return }

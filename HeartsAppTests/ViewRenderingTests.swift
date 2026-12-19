@@ -98,7 +98,7 @@ struct ViewRenderingTests {
         render(CoachReview(review: HandReview(insights: [], moon: nil, pass: pass), players: game.players))
         // A row whose better card would have shot the moon shows the moon, not "−4 pts".
         let moonRow = Insight(trickNumber: 3, played: Card(.five, .spades), better: Card(.king, .spades), pointsSaved: 4,
-                              reason: "If the others had played the same cards, you'd have shot the moon: 26 points to each of them instead of you.",
+                              reason: "If the others had played the same cards, you'd have shot the moon.",
                               shootsMoon: true)
         render(CoachReview(review: HandReview(insights: [moonRow], moon: nil), players: game.players))
 
@@ -143,6 +143,8 @@ struct ViewRenderingTests {
         render(HintBubble(hint: Hint(cards: [], reason: "Your hand is strong enough to shoot the moon.",
                                      details: ["If anyone else takes a point card, the moon is off."]),
                           rules: .standard) {})
+        render(HintBubble(hint: Hint(cards: [.queenOfSpades], reason: "Pass the Q♠."), rules: .standard,
+                          onReport: {}) {})
         render(MoonInfo(rules: .standard))
         render(MoonInfo(rules: RuleSet(moonStyle: .subtractFromSelf)))
     }
