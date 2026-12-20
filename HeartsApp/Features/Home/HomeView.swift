@@ -7,6 +7,7 @@ struct HomeView: View {
     var onPlay: (GameMode) -> Void
     var onContinue: () -> Void
     @State private var showSettings = false
+    @State private var showPractice = false
     @State private var bounce = false
 
     var body: some View {
@@ -57,13 +58,7 @@ struct HomeView: View {
                         .accessibilityIdentifier("home.play")
                     }
 
-                    Menu {
-                        Section("Practice · doesn't affect your league") {
-                            ForEach(BotTier.allCases, id: \.rawValue) { tier in
-                                Button(tier.displayName) { onPlay(.practice(tier)) }
-                            }
-                        }
-                    } label: {
+                    Button { showPractice = true } label: {
                         Label("Practice", systemImage: "graduationcap.fill")
                             .font(.rounded(15, .semibold))
                             .foregroundStyle(.white.opacity(0.85))
@@ -76,6 +71,17 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        // The game's own picker, not a system menu.
+        .overlay {
+            if showPractice {
+                PracticePicker(onPick: { tier in
+                    showPractice = false
+                    onPlay(.practice(tier))
+                }, onCancel: { showPractice = false })
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+            }
+        }
+        .animation(Theme.bouncy, value: showPractice)
     }
 
     private var logo: some View {
@@ -101,68 +107,5 @@ struct HomeView: View {
                 .foregroundStyle(.white.opacity(0.8))
         }
         .onAppear { withAnimation(Theme.bouncy.delay(0.1)) { bounce = true } }
-    }
-}
-
-struct SettingsView: View {
-    @AppStorage("rules.jackOfDiamonds") private var jackOfDiamonds = false
-    @AppStorage("rules.endScore") private var endScore = 100
-    @AppStorage("rules.moonSubtracts") private var moonSubtracts = false
-    @AppStorage("rules.queenBreaksHearts") private var queenBreaksHearts = true
-    @AppStorage("cpu.speed") private var cpuSpeed = 1.0
-    @AppStorage("play.autoForced.v2") private var autoPlayForced = false
-    @AppStorage("deck.fourColor") private var fourColor = true
-    @AppStorage("haptics") private var haptics = true
-    @AppStorage("coach.enabled") private var coach = true
-    @AppStorage("play.greyOut") private var greyOut = true
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Game ends at", selection: $endScore) {
-                        Text("50").tag(50)
-                        Text("100").tag(100)
-                    }
-                    Toggle("Jack of Diamonds −10", isOn: $jackOfDiamonds)
-                    Toggle("Q♠ breaks hearts", isOn: $queenBreaksHearts)
-                    Picker("Shooting the moon", selection: $moonSubtracts) {
-                        Text("+26 to others").tag(false)
-                        Text("−26 to you").tag(true)
-                    }
-                } header: {
-                    Text("Practice rules")
-                } footer: {
-                    Text("Ranked games always use standard rules: game to 100, no J♦, Q♠ breaks hearts, moon gives +26 to others.")
-                }
-                Section {
-                    Toggle("Coach", isOn: $coach)
-                        .accessibilityIdentifier("settings.coach")
-                } header: {
-                    Text("Coach")
-                } footer: {
-                    Text("Hints during play and a short review after each hand. You can also toggle it with the cap icon at the table.")
-                }
-                Section("Gameplay") {
-                    Picker("CPU speed", selection: $cpuSpeed) {
-                        Text("Relaxed").tag(0.7)
-                        Text("Normal").tag(1.0)
-                        Text("Fast").tag(1.8)
-                    }
-                    Toggle("Four-color deck", isOn: $fourColor)
-                    Toggle("Grey out unplayable cards", isOn: $greyOut)
-                        .accessibilityIdentifier("settings.greyOut")
-                    Toggle("Auto-play forced moves", isOn: $autoPlayForced)
-                    Toggle("Haptics", isOn: $haptics)
-                }
-            }
-            .navigationTitle("Settings")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("settings.done")
-                }
-            }
-        }
     }
 }

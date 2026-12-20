@@ -70,6 +70,9 @@ final class GameController {
     static let momentDuration = 1.5
     static let momentFade = 0.3
     static let momentSettle = 0.35
+    /// Extra time the hand's last trick stays on the table, and the beat before the scorecard.
+    static let lastTrickExtra = 0.9
+    static let beforeSummary = 0.5
 
     // Pass animation
     /// While set, the hand shows these cards instead of the engine's hand (mid-pass).
@@ -126,6 +129,7 @@ final class GameController {
         self.defaults = defaults
         self.timeScale = timeScale
         greyOutUnplayable = defaults.object(forKey: "play.greyOut") as? Bool ?? true
+        buzzEveryCard = defaults.bool(forKey: Haptics.everyCardKey)
         self.seed = seed
         self.tiers = tiers
         self.ranked = ranked
@@ -185,11 +189,21 @@ final class GameController {
                           names: players.map(\.name), state: state, hint: hint)
     }
 
+    /// TESTING ONLY: a report about the end-of-hand review (the hand from its start, every trick,
+    /// and the review as it read). Nil before a hand has finished.
+    func reviewReport(note: String, now: Date = .now) -> HintReport? {
+        guard let start = handStart, state.completedTricks.count == 13,
+              state.phase == .handOver || state.phase == .gameOver else { return nil }
+        return HintReport(appVersion: AppEnvironment.appVersion, created: now.ISO8601Format(),
+                          note: note.trimmingCharacters(in: .whitespacesAndNewlines), seat: Self.you,
+                          names: players.map(\.name), handStart: start, tricks: state.completedTricks,
+                          review: handReview.lines)
+    }
+
     /// Start a no-pass hand.
     func startRound() {
         guard awaitingHoldStart else { return }
         withAnimation(Theme.snappy) { awaitingHoldStart = false }
-        Haptics.tap()
         launch { await self.runCPUs() }
     }
 
@@ -306,6 +320,18 @@ final class GameController {
 
     /// Sleeps for an animation pause, scaled by `timeScale`.
     #if DEBUG
+    /// Every buzz this game asked for, for tests.
+    private(set) var buzzes: [Haptics.Moment] = []
+    #endif
+
+    private func buzz(_ moment: Haptics.Moment) {
+        #if DEBUG
+        buzzes.append(moment)
+        #endif
+        Haptics.buzz(moment)
+    }
+
+    #if DEBUG
     /// Every pause the game asked for, unscaled and in order, so tests can check pacing.
     private(set) var pauseLog: [Double] = []
     #endif
@@ -372,7 +398,27 @@ final class GameController {
         } else {
             return
         }
-        Haptics.select()
+        if buzzEveryCard { buzz(.card) }
+    }
+
+    /// Settings "Buzz on every card": a light tap when you play or pick a card (off by default).
+    var buzzEveryCard: Bool
+
+    /// Re-reads the settings that can change mid-game (after Settings is closed at the table).
+    /// Rules and opponents stay as they were: those apply from the next game.
+    func applySettings() {
+        let coach = defaults.object(forKey: "coach.enabled") as? Bool ?? true
+        if coach != coachEnabled {
+            coachEnabled = coach
+            if !coach { hint = nil }
+        }
+        greyOutUnplayable = defaults.object(forKey: "play.greyOut") as? Bool ?? true
+        buzzEveryCard = defaults.bool(forKey: Haptics.everyCardKey)
+        autoPlayForcedMoves = defaults.bool(forKey: "play.autoForced.v2")
+        let speed = defaults.object(forKey: "cpu.speed") as? Double ?? 1
+        cpuDelay = 0.4 / speed
+        trickPause = 1.1 / speed
+        Haptics.enabled = defaults.object(forKey: Haptics.enabledKey) as? Bool ?? true
     }
 
     func confirmPass() {
@@ -400,7 +446,6 @@ final class GameController {
                 selectedPass = []
             }
             await pause(0.15) // a beat with the cards lifted
-            Haptics.thud()
             withAnimation(.smooth(duration: 0.55)) { outgoingLaunched = true }
             await pause(0.6)
             outgoingCards = []
@@ -416,7 +461,6 @@ final class GameController {
                 handOverride = nil
                 recentlyReceived = Set(state.received[Self.you])
             }
-            Haptics.tap()
 
             // 3. A moment to look at them before play starts.
             await pause(1.3)
@@ -438,7 +482,6 @@ final class GameController {
             coachEnabled.toggle()
             if !coachEnabled { hint = nil }
         }
-        Haptics.select()
     }
 
     /// Ask the coach what to play (or pass). Runs the search off the main thread.
@@ -476,7 +519,6 @@ final class GameController {
                 isFetchingHint = false
                 if fresh { hint = result }
             }
-            if fresh { Haptics.select() }
         }
     }
 
@@ -488,7 +530,7 @@ final class GameController {
 
     func play(_ card: Card) {
         guard isMyTurn, legalCards.contains(card) else {
-            if isMyTurn { Haptics.warning(); flashToast(illegalReason(card)) }
+            if isMyTurn { flashToast(illegalReason(card)) }
             return
         }
         launch {
@@ -594,14 +636,17 @@ final class GameController {
             case .cardPlayed(let seat, .queenOfSpades):
                 await show(.queen(playedBy: seat, breaksHearts: breaksHearts))
             case .cardPlayed(let seat, let card):
-                if seat == Self.you { Haptics.tap() }
+                if seat == Self.you && buzzEveryCard { buzz(.card) }
                 // The first heart of the hand gets its moment, even when the Q♠ already broke hearts
                 // (under that rule the queen often comes first, and the first heart would pass unseen).
                 if card.suit == .hearts, state.playedCards.filter({ $0.suit == .hearts }).count == 1 {
                     await show(.heartsBroken(by: seat))
                 }
-            case let .trickWon(seat, _, points):
-                let hold = Task { await pause(trickPause) }
+            case let .trickWon(seat, _, _):
+                // The hand's last trick stays up longer, then a beat, so the scorecard doesn't
+                // arrive the instant the last card lands. (Tapping the table still skips it.)
+                let lastTrick = state.phase != .playing
+                let hold = Task { await pause(trickPause + (lastTrick ? Self.lastTrickExtra : 0)) }
                 holdTask = hold
                 await hold.value
                 holdTask = nil
@@ -611,14 +656,12 @@ final class GameController {
                 withAnimation(.smooth(duration: 0.3)) { heldTrick = nil }
                 await pause(0.22)
                 sweepTarget = nil
-                if seat == Self.you && points >= 13 { Haptics.warning() }
-                else if seat == Self.you && points > 0 { Haptics.thud() }
+                if lastTrick { await pause(Self.beforeSummary) }
             case .handScored(let result):
                 lastHandResult = result
                 reviewFinishedHand()
-                if result.moonShooter == Self.you { Haptics.success() }
-            case .gameOver(let winners):
-                if winners.contains(Self.you) { Haptics.success() }
+                if result.moonShooter != nil { buzz(.moon) }
+            case .gameOver:
                 if ranked, autopilot == nil || autopilotRecordsProgress { progressUpdate = onGameFinished?(state) }
             default:
                 break
@@ -637,7 +680,7 @@ final class GameController {
             moment = next
             if case .queen = kind { shakes += 1 }
         }
-        if case .queen = kind { Haptics.thud(); Haptics.warning() } else { Haptics.thud() }
+        if case .queen = kind { buzz(.queen) } else { buzz(.heartsBroken) }
         await pause(Self.momentDuration)
         if moment?.id == next.id {
             withAnimation(.easeOut(duration: Self.momentFade)) { moment = nil }

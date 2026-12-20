@@ -37,10 +37,10 @@ struct ViewRenderingTests {
 
     @Test func cardsInBothDeckStyles() {
         let defaults = AppEnvironment.defaults
-        let saved = defaults.object(forKey: "deck.fourColor")
-        defer { defaults.set(saved, forKey: "deck.fourColor") }
+        let saved = DeckStyle.shared.fourColor
+        defer { DeckStyle.shared.fourColor = saved }
         for fourColor in [true, false] {
-            defaults.set(fourColor, forKey: "deck.fourColor")
+            DeckStyle.shared.fourColor = fourColor
             render(HStack {
                 ForEach(Card.fullDeck, id: \.self) { CardView(card: $0, width: 40, dimmed: $0.suit == .hearts) }
             }, size: CGSize(width: 2200, height: 80))
@@ -85,6 +85,7 @@ struct ViewRenderingTests {
         render(TableView(game: game, onExit: {}, onPlayAgain: {}))
         render(HandSummaryView(game: game, result: result, onExit: {}, onPlayAgain: {}))
         render(CoachReview(review: game.handReview, players: game.players))
+        render(CoachReview(review: game.handReview, players: game.players, onReport: {}))
         let moon = MoonReview(headline: "Your moon shot fell short", points: [
             "On trick 10, Maya won with the A♥ and also took the J♥. That ended the moon shot.",
             "You kept the Q♠ on trick 2 when you could have dumped it on Kai. When the moon fell through, that cost you 13 points.",
@@ -134,6 +135,13 @@ struct ViewRenderingTests {
         for delta in [-10, 0, 1, 3] { #expect(HandSummaryView.deltaColor(delta) == .green) }
         for delta in [4, 6, 8] { #expect(HandSummaryView.deltaColor(delta) == Theme.ink.opacity(0.45)) }
         for delta in [9, 13, 26] { #expect(HandSummaryView.deltaColor(delta) == Theme.red) }
+    }
+
+    @Test func dialogsRender() {
+        render(NewGameDialog(prompt: NewGamePrompt(mode: .ranked, forfeitsRanked: true), onConfirm: {}, onCancel: {}))
+        render(NewGameDialog(prompt: NewGamePrompt(mode: .practice(.casual), forfeitsRanked: false), onConfirm: {}, onCancel: {}))
+        render(PracticePicker(onPick: { _ in }, onCancel: {}))
+        #expect(BotTier.allCases.allSatisfy { !$0.practiceBlurb.isEmpty })
     }
 
     @Test func hintBubbleWithBullets() {

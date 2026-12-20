@@ -5,6 +5,9 @@ import HeartsEngine
 struct TableView: View {
     @State var game: GameController
     @Environment(\.openURL) private var openURL
+    @State private var showSettings = false
+    /// The table's width, measured: the played cards are sized from it.
+    @State private var tableWidth: CGFloat = 393
     var onExit: () -> Void
     var onPlayAgain: () -> Void
     @Namespace private var cardSpace
@@ -27,7 +30,7 @@ struct TableView: View {
                 HStack(alignment: .center) {
                     SeatView(player: game.players[1], game: game)
                     Spacer(minLength: 0)
-                    TrickView(game: game, cardSpace: cardSpace)
+                    TrickView(game: game, cardSpace: cardSpace, tableWidth: tableWidth)
                     Spacer(minLength: 0)
                     SeatView(player: game.players[3], game: game)
                 }
@@ -91,6 +94,11 @@ struct TableView: View {
             }
         }
         .animation(Theme.bouncy, value: game.showHandSummary)
+        // Settings at the table; what can change mid-game applies when it closes.
+        .sheet(isPresented: $showSettings, onDismiss: { game.applySettings() }) {
+            SettingsView(inGame: true)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
 
         .onAppear { game.start() }
     }
@@ -121,6 +129,8 @@ struct TableView: View {
                 Text(game.state.passDirection == .hold ? "Hold" : "Pass \(game.state.passDirection.rawValue)")
             }
             .font(.rounded(14, .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
             .accessibilityElement(children: .combine)
@@ -135,6 +145,14 @@ struct TableView: View {
             }
             .accessibilityLabel(game.coachEnabled ? "Coach on" : "Coach off")
             .accessibilityIdentifier("table.coach")
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.rounded(16, .bold))
+                    .frame(width: 38, height: 38)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("table.settings")
         }
         .foregroundStyle(.white)
         .padding(.horizontal)
@@ -230,7 +248,13 @@ struct SeatView: View {
 struct TrickView: View {
     let game: GameController
     let cardSpace: Namespace.ID
-    private let cardWidth: CGFloat = 58
+    /// Played cards are sized from the table's width (about 80pt on most phones; they were 58).
+    var tableWidth: CGFloat = 393
+
+    static func cardWidth(forTable width: CGFloat) -> CGFloat { min(84, max(56, width * 0.2)) }
+    private var cardWidth: CGFloat { Self.cardWidth(forTable: tableWidth) }
+    /// How far each seat's card sits from the middle.
+    private var reach: CGFloat { cardWidth * 0.76 }
 
     var body: some View {
         ZStack {
@@ -251,15 +275,15 @@ struct TrickView: View {
                 }
             }
         }
-        .frame(width: 200, height: 230)
+        .frame(width: cardWidth + 2 * reach + 8, height: cardWidth * 1.42 + 2 * reach + 8)
     }
 
     private func position(for seat: Int) -> CGSize {
         switch seat {
-        case 0: CGSize(width: 0, height: 44)
-        case 1: CGSize(width: -44, height: 0)
-        case 2: CGSize(width: 0, height: -44)
-        default: CGSize(width: 44, height: 0)
+        case 0: CGSize(width: 0, height: reach)
+        case 1: CGSize(width: -reach, height: 0)
+        case 2: CGSize(width: 0, height: -reach)
+        default: CGSize(width: reach, height: 0)
         }
     }
 
@@ -285,10 +309,12 @@ struct TrickView: View {
 struct HandView: View {
     let game: GameController
     let cardSpace: Namespace.ID
+    /// The hand's width, measured (the card size and fan follow it).
+    @State private var containerWidth: CGFloat = 393
 
     var body: some View {
-        // Read all game state here, outside the GeometryReader, so SwiftUI reliably
-        // redraws the hand when any of it changes (e.g. greying cards when your turn starts).
+        // Read all game state up front, so SwiftUI reliably redraws the hand when any of it
+        // changes (e.g. greying cards when your turn starts).
         let cards = game.myHand
         let dimmed = game.dimmedCards
         let selectedPass = game.selectedPass
@@ -299,49 +325,55 @@ struct HandView: View {
         let isMyTurn = game.isMyTurn
         let legal = game.legalCards
 
-        GeometryReader { geo in
-            let width = min(70, geo.size.width / 5.2)
-            let spacing = cards.count > 1
-                ? min(width * 0.9, (geo.size.width - 24 - width) / CGFloat(cards.count - 1)) - width
-                : 0
+        let fan = FanLayout(count: cards.count, containerWidth: containerWidth)
+        let width = fan.cardWidth
 
-            HStack(spacing: spacing) {
-                ForEach(cards, id: \.self) { card in
-                    CardView(card: card, width: width, dimmed: dimmed.contains(card))
-                        .overlay {
-                            if received.contains(card) {
-                                RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
-                                    .strokeBorder(Theme.gold, lineWidth: 3)
-                            }
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(cards.enumerated()), id: \.element) { index, card in
+                let slot = fan.slots[index]
+                CardView(card: card, width: width, dimmed: dimmed.contains(card))
+                    .overlay {
+                        if received.contains(card) {
+                            RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
+                                .strokeBorder(Theme.gold, lineWidth: 3)
                         }
-                        // The outline is drawn on the card itself, so it moves with it when selected. Hinted cards
-                        // keep their place in the fan (no lift, no reordering) so every card stays visible.
-                        .modifier(HintGlow(active: hinted.contains(card), width: width))
-                        .matchedGeometryEffect(id: card, in: cardSpace)
-                        .offset(y: Self.lift(card, selected: selectedPass))
-                        .modifier(StartPulse(active: pulseTwo && card == .twoOfClubs, width: width))
-                        .onTapGesture { tap(card) }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("hand.\(card.testID)")
-                        .accessibilityValue([
-                            selectedPass.contains(card) ? "selected" : legal.contains(card) ? "playable" : "waiting",
-                            hinted.contains(card) ? "hinted" : nil,
-                        ].compactMap { $0 }.joined(separator: ", "))
-                        .accessibilityAddTraits(.isButton)
-                        .transition(.asymmetric(
-                            insertion: AnyTransition.offset(entryOffset).combined(with: .opacity)
-                                .animation(.smooth(duration: 0.4).delay(Double(cards.firstIndex(of: card) ?? 0) * 0.03)),
-                            // Played cards glide to the trick via matched geometry; passed cards use PassFlightView.
-                            removal: .identity
-                        ))
-                }
+                    }
+                    // The outline is drawn on the card itself, so it moves with it when selected. Hinted cards
+                    // keep their place in the fan (no lift, no reordering) so every card stays visible.
+                    .modifier(HintGlow(active: hinted.contains(card), width: width))
+                    .matchedGeometryEffect(id: card, in: cardSpace)
+                    .rotationEffect(.degrees(slot.angle), anchor: .bottom)
+                    .offset(y: Self.lift(card, selected: selectedPass))
+                    .modifier(StartPulse(active: pulseTwo && card == .twoOfClubs, width: width))
+                    .onTapGesture { tap(card) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("hand.\(card.testID)")
+                    .accessibilityValue([
+                        selectedPass.contains(card) ? "selected" : legal.contains(card) ? "playable" : "waiting",
+                        hinted.contains(card) ? "hinted" : nil,
+                    ].compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityAddTraits(.isButton)
+                    // Cards overlap: point VoiceOver (and UI tests) at the part of each card you can see.
+                    .accessibilityActivationPoint(UnitPoint(x: fan.visiblePoint(of: index).x, y: fan.visiblePoint(of: index).y))
+                    .position(x: slot.x, y: fan.cardHeight / 2 + slot.y + Self.topRoom)
+                    .transition(.asymmetric(
+                        insertion: AnyTransition.offset(entryOffset).combined(with: .opacity)
+                            .animation(.smooth(duration: 0.4).delay(Double(index) * 0.03)),
+                        // Played cards glide to the trick via matched geometry; passed cards use PassFlightView.
+                        removal: .identity
+                    ))
             }
-            .frame(maxWidth: .infinity)
-            .animation(Theme.snappy, value: selectedPass)
-            .animation(.easeOut(duration: 0.15), value: isMyTurn)
         }
-        .frame(height: 120)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: fan.height + Self.topRoom)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+        .animation(Theme.snappy, value: selectedPass)
+        .animation(.easeOut(duration: 0.15), value: isMyTurn)
+        .animation(Theme.snappy, value: cards.count)
     }
+
+    /// Room above the cards for the selected ones to rise into.
+    static let topRoom: CGFloat = 6
 
     /// How far a card rises. Only cards selected to pass rise, so what's raised always matches the
     /// "Pass n/3" count; a hint never moves a card, it only outlines it.
@@ -372,7 +404,8 @@ struct StartPulse: ViewModifier {
                         .offset(y: up ? -24 : -10)
                         .shadow(color: Theme.gold.opacity(up ? 0.9 : 0.35), radius: up ? 16 : 6)
                 } animation: { _ in .easeInOut(duration: 0.55) }
-                .zIndex(1)
+                // No zIndex lift: in the overlapping fan a raised 2♣ would cover its neighbors'
+                // strips, and tapping one of them would play the 2♣ instead.
         } else {
             content
         }
@@ -462,17 +495,19 @@ struct PassFlightView: View {
         let target = game.outgoingTarget
         let outgoing = game.outgoingCards
         GeometryReader { geo in
-            let start = CGPoint(x: geo.size.width / 2, y: geo.size.height - 95)
+            // The passed cards lift out of the hand at its size, from about where the hand sits.
+            let width = FanLayout.cardWidth(forContainer: geo.size.width)
+            let start = CGPoint(x: geo.size.width / 2, y: geo.size.height - width * 1.42 * 0.75)
             let end = seatPoint(target, in: geo.size)
             ForEach(Array(outgoing.enumerated()), id: \.element) { index, card in
                 let spread = CGFloat(index - 1)
-                CardView(card: card, width: 66)
+                CardView(card: card, width: width)
                     .rotationEffect(.degrees(Double(spread) * (launched ? 6 : 9)))
                     .scaleEffect(launched ? 0.45 : 1)
                     .opacity(launched ? 0.85 : 1)
                     .position(launched
                               ? CGPoint(x: end.x + spread * 8, y: end.y)
-                              : CGPoint(x: start.x + spread * 52, y: start.y + abs(spread) * 8))
+                              : CGPoint(x: start.x + spread * width * 0.75, y: start.y + abs(spread) * 8))
                     .transition(.opacity)
             }
         }

@@ -1,0 +1,96 @@
+import XCTest
+
+/// Settings, starting over, reporting, and leading the 2♣.
+final class MenuAndRulesJourneys: JourneyTestCase {
+    /// Settings open from the table's top-right corner, and closing them returns to the game.
+    func testSettingsOpenAtTheTable() {
+        launch()
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+        waitFor(element("table.settings")).tap()
+        let buzz = waitFor(element("settings.buzzEveryCard"))
+        XCTAssertEqual(buzz.value as? String, "Off", "buzz on every card is off by default")
+        buzz.tap()
+        XCTAssertEqual(buzz.value as? String, "On")
+        element("settings.done").tap()
+        XCTAssertTrue(waitFor(element("table.pass")).exists, "back at the table, game unchanged")
+    }
+
+    func testSettingsArePersisted() {
+        launch()
+        waitFor(element("home.settings")).tap()
+        let greyOut = waitFor(element("settings.greyOut"))
+        XCTAssertEqual(greyOut.value as? String, "On")
+        greyOut.tap()
+        XCTAssertEqual(greyOut.value as? String, "Off")
+        // Text size: Medium by default; choose Large.
+        XCTAssertTrue(waitFor(element("Text size.Medium")).isSelected)
+        element("Text size.Large").tap()
+        XCTAssertTrue(element("Text size.Large").isSelected)
+        element("settings.done").tap()
+
+        app.terminate()
+        launch(keepState: true)
+        waitFor(element("home.settings")).tap()
+        XCTAssertEqual(waitFor(element("settings.greyOut")).value as? String, "Off")
+        XCTAssertTrue(waitFor(element("Text size.Large")).isSelected, "the text size is remembered")
+    }
+
+    /// TESTING ONLY feature: the flag on a hint opens a pre-filled GitHub issue in Safari.
+    func testReportingAHintOpensAGitHubIssue() {
+        launch()
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+        let hint = waitFor(element("table.hint"))
+        expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: hint)
+        waitForExpectations(timeout: 5)
+        hint.tap()
+        waitFor(element("table.hintBubble"), timeout: 15)
+        waitFor(element("table.reportHint")).tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 15), "the flag should open the issue in Safari")
+        app.activate()
+        XCTAssertTrue(element("table.hintBubble").waitForExistence(timeout: 5), "the hint is still there when you come back")
+    }
+
+    /// Starting a new game over a ranked game in progress asks first, and confirming forfeits it.
+    func testNewGameOverAGameInProgressAsksFirst() {
+        launch()
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+        element("table.exit").tap()
+        waitFor(element("home.newGame")).tap()
+
+        // The game's own dialog, not a system alert.
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertEqual(waitFor(element("dialog.title")).label, "Are you sure you want to start a new game?")
+        XCTAssertTrue(element("dialog.message").label.contains("last-place finish"))
+        element("dialog.cancel").tap()
+        XCTAssertTrue(waitFor(element("home.continue")).exists, "Keep Playing keeps your game")
+        XCTAssertFalse(element("dialog.newGame").exists)
+
+        element("home.newGame").tap()
+        waitFor(element("dialog.confirm")).tap()
+        XCTAssertTrue(waitFor(element("table.pass")).exists, "a fresh game starts")
+    }
+
+    func testPassingThenLeadingTheTwoOfClubs() {
+        launch()
+        startGameAndPass()
+        // The game waits for you to start it.
+        let start = NSPredicate(format: "label == 'Tap the 2♣ to start'")
+        expectation(for: start, evaluatedWith: element("table.status"))
+        waitForExpectations(timeout: 10)
+        XCTAssertEqual(card("2-clubs").value as? String, "playable")
+
+        // Any other card is refused with a reason.
+        tapCard(card("4-diamonds"))
+        XCTAssertEqual(waitFor(element("table.toast")).label, "Lead with the 2♣")
+        XCTAssertTrue(card("4-diamonds").exists)
+
+        tapCard(card("2-clubs"))
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: card("2-clubs"))
+        waitForExpectations(timeout: 10)
+    }
+}

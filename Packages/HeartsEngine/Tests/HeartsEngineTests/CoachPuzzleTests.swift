@@ -3,7 +3,7 @@ import Testing
 
 /// Positions where strong players agree on the right card. The coach must find an acceptable card
 /// and give a reason that names the idea. When a player disagrees with a hint, add the position here.
-@Suite("Coach puzzles", .serialized)
+@Suite("Coach puzzles")
 struct CoachPuzzleTests {
     private let names = ["You", "Maya", "Leo", "Kai"]
     /// Fixed sample count and no time limit, so results don't depend on machine speed.

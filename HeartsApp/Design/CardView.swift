@@ -39,8 +39,10 @@ struct CardView: View {
 
     private var corner: some View {
         VStack(spacing: width * 0.015) {
+            // "10" is two digits: a touch smaller and tighter so it fits the strip a fanned card shows.
             Text(card.rank.label)
-                .font(.rounded(width * 0.31, .heavy))
+                .font(.roundedFixed(width * (card.rank == .ten ? 0.27 : 0.31), .heavy))
+                .tracking(card.rank == .ten ? -width * 0.025 : 0)
                 .foregroundStyle(color)
                 .fixedSize()
             SuitIcon(suit: card.suit, size: width * 0.21)

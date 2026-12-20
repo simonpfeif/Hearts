@@ -467,6 +467,97 @@ struct GameControllerTests {
         #expect(game.moment == nil)
     }
 
+    /// Reported: a buzz on every card tap was too much. Only the queen, hearts breaking and a moon shot buzz.
+    @Test func onlyBigMomentsBuzz() async {
+        let ordinary = makeGame()
+        ordinary.start()
+        await ordinary.settle()
+        await ordinary.passThree()
+        await ordinary.playOutHand()
+        // A whole hand: every buzz is one of the three big moments, and each happens at most once.
+        #expect(ordinary.buzzes.allSatisfy { [.queen, .heartsBroken, .moon].contains($0) })
+        #expect(ordinary.buzzes.filter { $0 == .queen }.count <= 1)
+        #expect(ordinary.buzzes.filter { $0 == .heartsBroken }.count <= 1)
+
+        let queen = onlyPenaltyCards()
+        queen.start()
+        await queen.settle()
+        queen.play(.queenOfSpades)
+        await queen.settle()
+        #expect(queen.buzzes == [.queen])
+
+        let heart = onlyPenaltyCards()
+        heart.start()
+        await heart.settle()
+        heart.play(Card(.two, .hearts))
+        await heart.settle()
+        #expect(heart.buzzes == [.heartsBroken])
+
+        // Tapping a card you can't play shows why, but doesn't buzz.
+        let illegal = onlyPenaltyCards()
+        illegal.start()
+        await illegal.settle()
+        illegal.play(Card(.ace, .spades))
+        await illegal.settle()
+        #expect(illegal.buzzes.isEmpty)
+    }
+
+    /// Settings "Buzz on every card" (off by default): a light tap when you play or pick a card.
+    @Test func buzzOnEveryCardIsOptional() async {
+        let defaults = freshDefaults()
+        defaults.set(true, forKey: Haptics.everyCardKey)
+        let game = makeGame(seed: youHoldTwoOfClubs, defaults: defaults)
+        #expect(game.buzzEveryCard)
+        game.start()
+        await game.settle()
+        game.togglePass(game.myHand[1])
+        #expect(game.buzzes == [.card], "picking a card to pass taps")
+        game.togglePass(game.myHand[1]) // put it back before passing three
+        await game.passThree(keeping: .twoOfClubs)
+        let before = game.buzzes.count
+        game.play(.twoOfClubs)
+        await game.settle()
+        #expect(game.buzzes.dropFirst(before).first == .card, "playing your card taps")
+
+        let quiet = makeGame(seed: youHoldTwoOfClubs)
+        #expect(!quiet.buzzEveryCard, "off by default")
+    }
+
+    /// Settings opened at the table apply when they close (rules wait for the next game).
+    @Test func settingsChangedMidGameApply() async {
+        let defaults = freshDefaults()
+        let game = makeGame(defaults: defaults)
+        game.start()
+        await game.settle()
+        defaults.set(false, forKey: "play.greyOut")
+        defaults.set(true, forKey: Haptics.everyCardKey)
+        defaults.set(true, forKey: "play.autoForced.v2")
+        defaults.set(2.0, forKey: "cpu.speed")
+        defaults.set(false, forKey: "coach.enabled")
+        game.applySettings()
+        #expect(!game.greyOutUnplayable && game.buzzEveryCard && game.autoPlayForcedMoves)
+        #expect(game.cpuDelay == 0.2 && abs(game.trickPause - 0.55) < 0.0001)
+        #expect(!game.coachEnabled && game.hint == nil)
+        #expect(game.state.rules == .standard, "rules don't change mid-game")
+    }
+
+    /// Reported: the scorecard appeared the instant the last card landed. The last trick stays up
+    /// longer, and there's a beat after it's swept before the summary.
+    @Test func lastTrickLingersBeforeTheScorecard() async {
+        let game = makeGame(trickPause: 1.1)
+        game.start()
+        await game.settle()
+        await game.passThree()
+        await game.playOutHand()
+        let log = game.pauseLog
+        let last = log.lastIndex(of: 1.1 + GameController.lastTrickExtra)
+        #expect(last != nil, "the last trick holds for longer")
+        #expect(log.contains(GameController.beforeSummary))
+        // Every other trick keeps the normal pause.
+        #expect(log.filter { $0 == 1.1 }.count >= 12)
+        #expect(game.showHandSummary)
+    }
+
     /// The same calm beat after a moment mid-trick, before the next player's card.
     @Test func momentMidTrickWaitsBeforeTheNextCard() async {
         let mine = cards("Qs 2h 3h 4h 5h 6h 7h 8h 9h 10h Jh Qh Kh")

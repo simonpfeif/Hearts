@@ -247,15 +247,15 @@ struct EnvironmentTests {
 
     @Test func suitColorsFollowTheDeckSetting() {
         let defaults = AppEnvironment.defaults
-        let saved = defaults.object(forKey: "deck.fourColor")
-        defer { defaults.set(saved, forKey: "deck.fourColor") }
+        let saved = DeckStyle.shared.fourColor
+        defer { DeckStyle.shared.fourColor = saved }
 
-        defaults.set(true, forKey: "deck.fourColor")
+        DeckStyle.shared.fourColor = true
         #expect(Theme.suitColor(.clubs) == Theme.clubGreen)
         #expect(Theme.suitColor(.diamonds) == Theme.diamondBlue)
         #expect(Theme.suitColor(.hearts) == Theme.red)
         #expect(Theme.suitColor(.spades) == Theme.ink)
-        defaults.set(false, forKey: "deck.fourColor")
+        DeckStyle.shared.fourColor = false
         #expect(Theme.suitColor(.clubs) == Theme.ink)
         #expect(Theme.suitColor(.diamonds) == Theme.red)
     }
@@ -270,9 +270,9 @@ struct EnvironmentTests {
 
     @Test func cardsInCoachTextMatchTheirSuitColors() {
         let defaults = AppEnvironment.defaults
-        let saved = defaults.object(forKey: "deck.fourColor")
-        defer { defaults.set(saved, forKey: "deck.fourColor") }
-        defaults.set(true, forKey: "deck.fourColor")
+        let saved = DeckStyle.shared.fourColor
+        defer { DeckStyle.shared.fourColor = saved }
+        DeckStyle.shared.fourColor = true
 
         let text = "Pass the 10♣, Q♠ and A♥. Short-suits you in ♦."
         let runs = coloredRuns(text)
@@ -281,7 +281,7 @@ struct EnvironmentTests {
         // The words around them are untouched.
         #expect(String(suitColored(text).characters) == text)
 
-        defaults.set(false, forKey: "deck.fourColor")
+        DeckStyle.shared.fourColor = false
         #expect(coloredRuns("10♣ and 4♦").map(\.1) == [Theme.ink, Theme.red])
     }
 
@@ -302,7 +302,7 @@ struct EnvironmentTests {
     }
 }
 
-@Suite struct MoonLinkTests {
+@MainActor @Suite struct MoonLinkTests {
     @Test func linksTheFirstMoonMentionOnce() {
         let (text, linked) = moonLinked(AttributedString("Your hand is strong enough to shoot the moon. Go for the moon!"))
         #expect(linked)
@@ -368,7 +368,7 @@ struct EnvironmentTests {
         let components = try #require(URLComponents(url: link.url, resolvingAgainstBaseURL: false))
         let body = try #require(components.queryItems?.first { $0.name == "body" }?.value)
         #expect(body.hasPrefix("**What seems wrong?**"))
-        #expect(body.contains("**The coach said:** \(report.hint.reason)"))
+        #expect(body.contains("**The coach said:** \(report.hint!.reason)"))
         #expect(HintReportLink.report(fromIssueBody: body) == report)
     }
 
@@ -387,8 +387,92 @@ struct EnvironmentTests {
         #expect(HintReportLink.report(fromIssueBody: "```hint-report\n\(position)\n```") == report)
     }
 
+    /// The flag on the end-of-hand review: the whole hand rides along, so the review can be replayed.
+    @Test func aReviewReportCarriesTheWholeHand() async throws {
+        let game = makeGame()
+        game.start()
+        await game.settle()
+        #expect(game.reviewReport(note: "") == nil, "no review before a hand finishes")
+        await game.passThree()
+        await game.playOutHand()
+        let report = try #require(game.reviewReport(note: "too harsh"))
+        #expect(report.isReview && report.hint == nil)
+        #expect(report.tricks?.count == 13)
+        #expect(report.review == game.handReview.lines)
+        #expect(HintReportLink.title(for: report) == "Review report: hand 1")
+
+        let link = HintReportLink.link(for: report)
+        let components = try #require(URLComponents(url: link.url, resolvingAgainstBaseURL: false))
+        let body = try #require(components.queryItems?.first { $0.name == "body" }?.value)
+        #expect(body.contains("**The coach's review:**"))
+        #expect(link.url.absoluteString.count <= HintReportLink.maxLength)
+        let carried = link.clipboard.map { "```hint-report\n\($0)\n```" } ?? body
+        let back = try #require(HintReportLink.report(fromIssueBody: carried))
+        #expect(back == report)
+        // Replaying the hand gives the same review.
+        let replayed = Coach.reviewHand(handStart: back.state, tricks: back.tricks!, seat: 0, names: back.names)
+        #expect(replayed.lines == report.review)
+    }
+
     @Test func reportsShowInDebugBuilds() {
         #expect(AppEnvironment.showsHintReports)
         #expect(AppEnvironment.appVersion.contains("("))
+    }
+}
+
+@MainActor @Suite struct NewGamePromptTests {
+    private func saved(ranked: Bool?, over: Bool = false) -> SavedGame {
+        var state = GameState(seed: 3)
+        if over {
+            // Play until someone reaches the end score.
+            var rng = SeededRNG(seed: 3)
+            while state.phase != .gameOver {
+                if state.phase == .handOver { try? state.startNextHand() }
+                if state.phase == .passing {
+                    for seat in 0..<4 { _ = try? state.apply(.pass(seat: seat, cards: SolidBot().choosePass(state: state, seat: seat, rng: &rng))) }
+                }
+                while state.phase == .playing, let seat = state.turn {
+                    _ = try? state.apply(.play(seat: seat, card: SolidBot().choosePlay(state: state, seat: seat, rng: &rng)))
+                }
+            }
+        }
+        return SavedGame(seed: 3, tiers: [.solid, .solid, .solid], state: state, rng: SeededRNG(seed: 3),
+                         ranked: ranked, handStart: nil)
+    }
+
+    @Test func nothingInProgressNoPrompt() {
+        #expect(NewGamePrompt.before(.ranked, saved: nil) == nil)
+        #expect(NewGamePrompt.before(.ranked, saved: saved(ranked: true, over: true)) == nil)
+    }
+
+    @Test func aRankedGameInProgressWarnsAboutTheForfeit() throws {
+        let prompt = try #require(NewGamePrompt.before(.practice(.casual), saved: saved(ranked: true)))
+        #expect(prompt.forfeitsRanked)
+        #expect(prompt.mode == .practice(.casual))
+        #expect(prompt.message.contains("last-place finish"))
+        #expect(NewGamePrompt.title == "Are you sure you want to start a new game?")
+    }
+
+    @Test func aPracticeGameInProgressJustWarns() throws {
+        let prompt = try #require(NewGamePrompt.before(.ranked, saved: saved(ranked: false)))
+        #expect(!prompt.forfeitsRanked)
+        #expect(prompt.message == "Your game in progress will be lost.")
+        // Saves from before leagues existed (ranked nil) were practice.
+        #expect(NewGamePrompt.before(.ranked, saved: saved(ranked: nil))?.forfeitsRanked == false)
+    }
+}
+
+@MainActor @Suite struct FourColorLabelTests {
+    /// Reported: with the four-color deck off, the setting's own "♣ green and ♦ blue" turned black and red.
+    @Test func theSettingsDescriptionAlwaysShowsFourColors() {
+        let text = suitColored("♣ green and ♦ blue", fourColor: true)
+        let club = text.runs.first { String(text[$0.range].characters) == "♣" }
+        let diamond = text.runs.first { String(text[$0.range].characters) == "♦" }
+        #expect(club?.foregroundColor == Theme.clubGreen)
+        #expect(diamond?.foregroundColor == Theme.diamondBlue)
+        // Off forces the two-color look; nil follows the setting.
+        #expect(Theme.suitColor(.clubs, fourColor: false) == Theme.ink)
+        #expect(Theme.suitColor(.diamonds, fourColor: false) == Theme.red)
+        #expect(Theme.suitColor(.clubs, fourColor: true) == Theme.clubGreen)
     }
 }

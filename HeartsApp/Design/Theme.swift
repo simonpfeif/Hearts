@@ -21,10 +21,11 @@ enum Theme {
     static let diamondBlue = Color(red: 0.10, green: 0.42, blue: 0.93)
 
     /// Four-color deck: ♠ black, ♣ green, ♥ red, ♦ blue (on by default; toggle in Settings).
-    static var fourColorDeck: Bool { AppEnvironment.defaults.object(forKey: "deck.fourColor") as? Bool ?? true }
+    @MainActor static var fourColorDeck: Bool { DeckStyle.shared.fourColor }
 
-    static func suitColor(_ suit: Suit) -> Color {
-        guard fourColorDeck else { return suit.isRed ? red : ink }
+    /// `fourColor`: force the four-color look (e.g. to show what the setting does); nil follows the setting.
+    @MainActor static func suitColor(_ suit: Suit, fourColor: Bool? = nil) -> Color {
+        guard fourColor ?? fourColorDeck else { return suit.isRed ? red : ink }
         switch suit {
         case .spades: return ink
         case .clubs: return clubGreen
@@ -40,7 +41,14 @@ enum Theme {
 }
 
 extension Font {
+    /// The app's text font, scaled by the Text size setting.
+    @MainActor
     static func rounded(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
+        .system(size: size * TextScale.shared.factor, weight: weight, design: .rounded)
+    }
+
+    /// The same font at a fixed size: for things drawn to scale, like a card's rank.
+    static func roundedFixed(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
         .system(size: size, weight: weight, design: .rounded)
     }
 }
@@ -72,7 +80,7 @@ func points(_ value: Int) -> String {
 /// Text with every card ("10♣", "Q♠") and suit symbol ("♣") drawn in that suit's color,
 /// matching the cards in your hand (four-color deck or not). Everything else keeps the
 /// surrounding color.
-func suitColored(_ text: String) -> AttributedString {
+@MainActor func suitColored(_ text: String, fourColor: Bool? = nil) -> AttributedString {
     var result = AttributedString()
     var plain = ""
     var index = text.startIndex
@@ -93,7 +101,7 @@ func suitColored(_ text: String) -> AttributedString {
         if symbolIndex < text.endIndex, let suit = Suit(symbol: text[symbolIndex]), rankLength == 0 || startsWord {
             flushPlain()
             var token = AttributedString(String(text[index...symbolIndex]))
-            token.foregroundColor = Theme.suitColor(suit)
+            token.foregroundColor = Theme.suitColor(suit, fourColor: fourColor)
             result += token
             index = text.index(after: symbolIndex)
         } else {

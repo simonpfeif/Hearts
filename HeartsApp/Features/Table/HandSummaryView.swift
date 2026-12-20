@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import HeartsEngine
 
 struct HandSummaryView: View {
@@ -7,7 +8,17 @@ struct HandSummaryView: View {
     var onExit: () -> Void
     var onPlayAgain: () -> Void
 
+    @Environment(\.openURL) private var openURL
+
     private var isGameOver: Bool { game.state.phase == .gameOver }
+
+    /// TESTING ONLY (remove before release): open a pre-filled GitHub issue about this review.
+    private func reportReview() {
+        guard let report = game.reviewReport(note: "") else { return }
+        let link = HintReportLink.link(for: report)
+        if let position = link.clipboard { UIPasteboard.general.string = position }
+        openURL(link.url)
+    }
 
     var body: some View {
         // Scrolls only when the notes don't fit (a moon review plus three insights on a small phone).
@@ -31,7 +42,8 @@ struct HandSummaryView: View {
             }
 
             if game.coachEnabled {
-                CoachReview(review: game.handReview, players: game.players)
+                CoachReview(review: game.handReview, players: game.players,
+                            onReport: AppEnvironment.showsHintReports ? { reportReview() } : nil)
             }
 
             if isGameOver, let update = game.progressUpdate {
@@ -179,14 +191,31 @@ struct ResultsPanel: View {
 struct CoachReview: View {
     let review: HandReview
     let players: [PlayerInfo]
+    /// TESTING ONLY (remove before release): a flag that reports this review as a GitHub issue.
+    var onReport: (() -> Void)? = nil
 
     private var insights: [Insight] { review.insights }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Coach review", systemImage: "graduationcap.fill")
-                .font(.rounded(14, .bold))
-                .foregroundStyle(Theme.ink.opacity(0.7))
+            HStack {
+                Label("Coach review", systemImage: "graduationcap.fill")
+                    .font(.rounded(14, .bold))
+                    .foregroundStyle(Theme.ink.opacity(0.7))
+                Spacer()
+                if let onReport {
+                    Button(action: onReport) {
+                        Image(systemName: "flag")
+                            .font(.rounded(13, .semibold))
+                            .foregroundStyle(Theme.ink.opacity(0.4))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Seems wrong? Report this review")
+                    .accessibilityIdentifier("summary.reportReview")
+                }
+            }
             if let moon = review.moon {
                 MoonReviewCard(moon: moon)
             }

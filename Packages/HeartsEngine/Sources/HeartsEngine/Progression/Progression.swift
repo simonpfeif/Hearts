@@ -176,6 +176,13 @@ public struct PlayerProgress: Hashable, Codable, Sendable {
     }
 
     /// Records a finish in `place` (1–4) after the given hands.
+    /// Leaving a ranked game unfinished (starting a new one over it) counts as a last-place finish,
+    /// so a game you're losing can't be dodged. No hand bonuses: the hands weren't finished.
+    @discardableResult
+    public mutating func recordForfeit(config: ProgressionConfig = .standard) -> ProgressUpdate {
+        record(place: 4, hands: [], config: config)
+    }
+
     public mutating func record(place: Int, hands: [HandResult], seat: Int = 0,
                                 config: ProgressionConfig = .standard) -> ProgressUpdate {
         precondition((1...4).contains(place), "place is 1–4")

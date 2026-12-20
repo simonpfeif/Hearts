@@ -2,7 +2,7 @@ import Testing
 @testable import HeartsEngine
 
 /// The coach and shooting the moon: live hints (yours and stopping others'), and the post-hand review.
-@Suite("Moon coaching", .serialized)
+@Suite("Moon coaching")
 struct MoonCoachTests {
     private let names = ["You", "Maya", "Leo", "Kai"]
     /// Fixed sample count and no time limit, so results don't depend on machine speed.

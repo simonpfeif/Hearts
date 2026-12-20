@@ -127,4 +127,17 @@ import Testing
         print("Games spent per league:", counts)
         #expect(counts == counts.sorted())
     }
+
+    @Test func forfeitCountsAsLastPlace() {
+        var forfeited = PlayerProgress()
+        var fourth = PlayerProgress()
+        forfeited.debugSet(rank: LeagueRank(.gold, 2), lp: 50)
+        fourth.debugSet(rank: LeagueRank(.gold, 2), lp: 50)
+        let a = forfeited.recordForfeit()
+        let b = fourth.record(place: 4, hands: [])
+        #expect(a == b)
+        #expect(forfeited == fourth)
+        #expect(a.place == 4 && a.lpChange < 0)
+        #expect(forfeited.gamesPlayed == 1 && forfeited.gamesWon == 0)
+    }
 }

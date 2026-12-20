@@ -44,8 +44,30 @@ enum GameMode: Equatable {
     case practice(BotTier)
 }
 
+/// Asked before a new game replaces one in progress. Leaving a ranked game counts as a last-place
+/// finish, so a losing game can't be dodged by starting over.
+struct NewGamePrompt: Equatable {
+    let mode: GameMode
+    let forfeitsRanked: Bool
+
+    static let title = "Are you sure you want to start a new game?"
+
+    var message: String {
+        forfeitsRanked
+            ? "Your ranked game in progress will end and count as a last-place finish in your league."
+            : "Your game in progress will be lost."
+    }
+
+    /// Nil when there's no unfinished game to lose.
+    static func before(_ mode: GameMode, saved: SavedGame?) -> NewGamePrompt? {
+        guard let saved, saved.state.phase != .gameOver else { return nil }
+        return NewGamePrompt(mode: mode, forfeitsRanked: saved.ranked == true)
+    }
+}
+
 struct RootView: View {
     @State private var game: GameController?
+    @State private var pendingNewGame: NewGamePrompt?
     @State private var lastMode: GameMode = .ranked
     @State private var savedGame: SavedGame? = GameStore.live.load()
     @State private var progress = ProgressStore.live.load()
@@ -59,10 +81,19 @@ struct RootView: View {
                     .transition(.move(edge: .bottom))
             } else {
                 HomeView(progress: progress, canContinue: savedGame != nil,
-                         onPlay: { newGame($0) }, onContinue: continueGame)
+                         onPlay: requestNewGame, onContinue: continueGame)
                     .transition(.opacity)
             }
         }
+        // The game's own dialog, not a system alert (which looks like an iPhone notification).
+        .overlay {
+            if let prompt = pendingNewGame {
+                NewGameDialog(prompt: prompt, onConfirm: { startOver(prompt) },
+                              onCancel: { pendingNewGame = nil })
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
+            }
+        }
+        .animation(Theme.bouncy, value: pendingNewGame)
         #if DEBUG
         .onAppear {
             // Debug launch arguments for screenshots/testing:
@@ -88,6 +119,24 @@ struct RootView: View {
             }
         }
         #endif
+    }
+
+    private func requestNewGame(_ mode: GameMode) {
+        if let prompt = NewGamePrompt.before(mode, saved: savedGame) {
+            pendingNewGame = prompt
+        } else {
+            newGame(mode)
+        }
+    }
+
+    private func startOver(_ prompt: NewGamePrompt) {
+        pendingNewGame = nil
+        if prompt.forfeitsRanked {
+            progress.recordForfeit()
+            ProgressStore.live.save(progress)
+        }
+        savedGame = nil
+        newGame(prompt.mode)
     }
 
     private func continueGame() {

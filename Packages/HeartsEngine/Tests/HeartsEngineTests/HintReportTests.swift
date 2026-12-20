@@ -38,6 +38,32 @@ struct HintReportTests {
         return try? JSONDecoder().decode(HintReport.self, from: data)
     }
 
+    @Test func aReviewReportSurvivesJSONAndReplays() throws {
+        var state = GameState(seed: 9)
+        state.debugSetHands(state.hands)
+        let start = state
+        var rng = SeededRNG(seed: 9)
+        while state.phase == .playing, let seat = state.turn {
+            try state.apply(.play(seat: seat, card: SolidBot().choosePlay(state: state, seat: seat, rng: &rng)))
+        }
+        let names = ["You", "Maya", "Leo", "Kai"]
+        let review = Coach.reviewHand(handStart: start, tricks: state.completedTricks, seat: 0, names: names)
+        let report = HintReport(appVersion: "1.0 (1)", created: "2026-12-19T10:00:00Z", note: "", seat: 0, names: names,
+                                handStart: start, tricks: state.completedTricks, review: review.lines)
+        let back = try JSONDecoder().decode(HintReport.self, from: JSONEncoder().encode(report))
+        #expect(back == report && back.isReview && back.hint == nil)
+        let replayed = Coach.reviewHand(handStart: back.state, tricks: back.tricks!, seat: 0, names: names)
+        #expect(replayed.lines == report.review)
+    }
+
+    /// Reports saved before reviews could be reported (format 1) still read.
+    @Test func formatOneReportsStillRead() throws {
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sample())) as! [String: Any]
+        json["format"] = 1
+        let back = try JSONDecoder().decode(HintReport.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(back.hint != nil && !back.isReview)
+    }
+
     @Test func aReportReadsBackFromAnIssueBody() throws {
         let report = sample()
         let base64 = try JSONEncoder().encode(report).base64EncodedString()
@@ -61,6 +87,17 @@ struct HintReportTests {
                 report = parsed
             }
             #expect(report.format <= HintReport.currentFormat, "\(file.lastPathComponent) is from a newer app")
+            if let tricks = report.tricks {
+                let review = Coach.reviewHand(handStart: report.state, tricks: tricks, seat: report.seat, names: report.names)
+                print("""
+                Review report \(file.lastPathComponent) (app \(report.appVersion)): "\(report.note)"
+                  then: \((report.review ?? []).joined(separator: "\n        "))
+                  now:  \(review.lines.joined(separator: "\n        "))
+                """)
+                #expect(tricks.count == 13)
+                continue
+            }
+            let reported = try #require(report.hint, "\(file.lastPathComponent): neither a hint nor a review")
             var rng = SeededRNG(seed: 1)
             let now: Hint? = report.state.phase == .passing
                 ? Coach.passHint(state: report.state, seat: report.seat, rng: &rng)
@@ -69,7 +106,7 @@ struct HintReportTests {
             let hint = try #require(now, "\(file.lastPathComponent): no hint for this position")
             print("""
             Report \(file.lastPathComponent) (app \(report.appVersion)): "\(report.note)"
-              then: \(report.hint.cards) \(report.hint.reason) \(report.hint.details)
+              then: \(reported.cards) \(reported.reason) \(reported.details)
               now:  \(hint.cards) \(hint.reason) \(hint.details)
             """)
             if report.state.phase == .playing {

@@ -24,6 +24,18 @@ public struct HandReview: Hashable, Sendable {
     }
 
     public static let empty = HandReview(insights: [], moon: nil)
+
+    /// The review as plain lines, the way it reads on screen (for reports).
+    public var lines: [String] {
+        var lines: [String] = []
+        if let moon { lines += ["🌙 " + moon.headline] + moon.points.map { "  • " + $0 } }
+        if let pass { lines += ["🔄 " + pass.headline] + pass.points.map { "  • " + $0 } }
+        for insight in insights {
+            let badge = insight.shootsMoon ? "🌙 Moon" : "−\(insight.pointsSaved) pts"
+            lines.append("Trick \(insight.trickNumber): \(insight.better) instead of \(insight.played) (\(badge)): \(insight.reason)")
+        }
+        return lines.isEmpty ? ["Nicely played, no notes this hand."] : lines
+    }
     public var isEmpty: Bool { insights.isEmpty && moon == nil && pass == nil }
 }
 

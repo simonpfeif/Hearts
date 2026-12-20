@@ -12,6 +12,7 @@ enum HintReportLink {
     /// Longer links can fail to open on GitHub; past this the position goes to the clipboard instead.
     static let maxLength = 7_500
     static let titlePrefix = "Hint report: "
+    static let reviewTitlePrefix = "Review report: "
     static let fence = "hint-report"
 
     /// The position as one base64 line (JSON inside).
@@ -22,26 +23,33 @@ enum HintReportLink {
     }
 
     static func title(for report: HintReport) -> String {
-        let cards = report.hint.cards.map(\.description).joined(separator: " ")
-        let reason = report.hint.reason.count > 70 ? String(report.hint.reason.prefix(70)) + "…" : report.hint.reason
+        guard let hint = report.hint else {
+            return reviewTitlePrefix + "hand \(report.state.handNumber + 1)"
+        }
+        let cards = hint.cards.map(\.description).joined(separator: " ")
+        let reason = hint.reason.count > 70 ? String(hint.reason.prefix(70)) + "…" : hint.reason
         return titlePrefix + (cards.isEmpty ? "" : cards + " · ") + reason
     }
 
     /// The issue text. `position` nil means it's on the clipboard, to paste in.
     static func body(for report: HintReport, position: String?) -> String {
         let state = report.state
-        let where_ = state.phase == .passing
-            ? "passing"
-            : "trick \(state.completedTricks.count + 1)"
-        let details = report.hint.details.map { "- \($0)" }.joined(separator: "\n")
         let block = position.map { "```\(fence)\n\($0)\n```" }
             ?? "```\(fence)\n(paste the position from your clipboard here)\n```"
+        let said: String
+        let where_: String
+        if let hint = report.hint {
+            said = "**The coach said:** \(hint.reason)\n" + hint.details.map { "- \($0)" }.joined(separator: "\n")
+            where_ = state.phase == .passing ? "passing" : "trick \(state.completedTricks.count + 1)"
+        } else {
+            said = "**The coach's review:**\n" + (report.review ?? []).map { "> \($0)" }.joined(separator: "\n")
+            where_ = "end of hand"
+        }
         return """
         **What seems wrong?**
 
 
-        **The coach said:** \(report.hint.reason)
-        \(details)
+        \(said)
 
         App \(report.appVersion) · hand \(state.handNumber + 1) · \(where_)
 

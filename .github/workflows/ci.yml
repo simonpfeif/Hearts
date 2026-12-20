@@ -21,10 +21,11 @@ jobs:
     container: swift:6.1
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Engine tests
         working-directory: Packages/HeartsEngine
-        run: swift test
+        # Optimized build: the coach tests run thousands of searches, ~10x faster than a debug build.
+        run: swift test -c release -Xswiftc -enable-testing
 
   app:
     name: App tests (macOS)
@@ -33,7 +34,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Use the latest Xcode
         uses: maxim-lobanov/setup-xcode@v1
@@ -41,7 +42,8 @@ jobs:
           xcode-version: latest-stable
 
       - name: App unit and journey tests with coverage
-        run: SKIP_ENGINE=1 scripts/test.sh all
+        # Two simulator copies for the parallel UI journeys (hosted Macs have limited memory).
+        run: SKIP_ENGINE=1 UI_WORKERS=2 scripts/test.sh all
 
       - name: Upload test results
         if: always()
