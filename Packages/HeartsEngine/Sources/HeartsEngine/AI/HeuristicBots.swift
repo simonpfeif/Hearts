@@ -184,10 +184,11 @@ public enum BotTier: Int, CaseIterable, Codable, Sendable, Comparable {
         }
     }
 
-    /// Default chance of a random move, which softens each tier slightly.
+    /// Default chance of a random move, which softens each tier slightly
+    /// (for Rookie: the chance of a beginner mistake, see `BeginnerBot`).
     public var defaultBlunderRate: Double {
         switch self {
-        case .rookie: 0
+        case .rookie: 0.25
         case .casual: 0.12
         case .solid: 0.04
         case .sharp: 0.02
@@ -198,7 +199,7 @@ public enum BotTier: Int, CaseIterable, Codable, Sendable, Comparable {
     public func makeBot(blunderRate: Double? = nil) -> any Bot {
         let blunder = blunderRate ?? defaultBlunderRate
         return switch self {
-        case .rookie: RookieBot()
+        case .rookie: BeginnerBot(mistakeRate: blunder)
         case .casual: BlunderingBot(CasualBot(), blunderRate: blunder)
         case .solid: BlunderingBot(SolidBot(), blunderRate: blunder)
         case .sharp: BlunderingBot(SharpBot(), blunderRate: blunder)

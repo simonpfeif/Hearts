@@ -19,7 +19,7 @@ extension Bot {
     }
 }
 
-/// Tier 1: random legal cards, random passes.
+/// Random legal cards and random passes. A test and autopilot helper (the Rookie tier is `BeginnerBot`).
 public struct RookieBot: Bot {
     public init() {}
 

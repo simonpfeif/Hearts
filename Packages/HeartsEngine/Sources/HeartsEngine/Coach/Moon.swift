@@ -184,15 +184,21 @@ enum MoonPolicy {
             return Rollout.choose(state, seat: seat)
         }
         if options[0].suit == lead {
-            if winnerSeat == shooter, trick.cards.contains(where: \.isPenalty),
+            guard winnerSeat == shooter else { return Rollout.choose(state, seat: seat) }
+            if trick.cards.contains(where: \.isPenalty),
                let steal = options.filter({ $0.rank > winner.rank }).min(by: byRank) {
                 return steal
             }
-            return Rollout.choose(state, seat: seat)
+            // The shooter is winning it anyway: follow with your lowest card and keep the high ones,
+            // the cards that can still beat them later. (Never the Q♠: that would hand it over.)
+            let keep = options.filter { $0 != .queenOfSpades }
+            return (keep.isEmpty ? options : keep).min(by: byRank)!
         }
         if winnerSeat == shooter {
+            // No point cards for the shooter, and keep your high cards: they're what can still win a
+            // trick from them (a high club when the shooter has to lead a low one).
             let safe = options.filter { !$0.isPenalty }
-            if let high = safe.max(by: byRank) { return high }
+            if let low = safe.min(by: byRank) { return low }
         }
         // Someone else is winning: the plain policy dumps the Q♠ or a heart there, which spoils the moon.
         return Rollout.choose(state, seat: seat)

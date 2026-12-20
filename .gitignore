@@ -32,3 +32,9 @@ Packages/*/Package.resolved
 .env.*
 
 debug/
+
+# Claude Code agent worktrees
+.claude/worktrees/
+
+# Hint report copies of GitHub issues (testing only; the issues live on GitHub)
+Packages/HeartsEngine/Tests/HeartsEngineTests/HintReports/issue-*.md

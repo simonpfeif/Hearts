@@ -137,9 +137,56 @@ struct ViewRenderingTests {
         for delta in [9, 13, 26] { #expect(HandSummaryView.deltaColor(delta) == Theme.red) }
     }
 
+    @Test func scoreboardBeforeAndDuringAGame() async {
+        let game = makeGame()
+        // Before any hand is done: totals only, and a note where the history will be.
+        render(ScoreboardView(players: game.players, state: game.state) {})
+        game.start()
+        await game.settle()
+        await game.passThree()
+        await game.playOutHand()
+        #expect(game.state.handHistory.count == 1)
+        render(ScoreboardView(players: game.players, state: game.state) {})
+        // A long game on a small phone (the history scrolls).
+        game.coachEnabled = false
+        await game.playToGameOver()
+        #expect(game.state.handHistory.count > 1)
+        render(ScoreboardView(players: game.players, state: game.state) {}, size: CGSize(width: 375, height: 667))
+        for seat in 0..<4 {
+            render(ScoreRow(player: game.players[seat], delta: game.lastHandResult?.scoreDeltas[seat], total: game.state.scores[seat]))
+            render(ScoreRow(player: game.players[seat], total: game.state.scores[seat]))
+        }
+    }
+
+    @Test func scoreDeltasRead() {
+        #expect(ScoreRow.deltaText(0) == "—")
+        #expect(ScoreRow.deltaText(5) == "+5")
+        #expect(ScoreRow.deltaText(-10) == "-10")
+    }
+
+    /// The top bar's sides are the same width, so the status between them is centered on the screen.
+    @Test func topBarSidesMatch() {
+        #expect(TableView.sideWidth == 2 * TopBarIcon.size + TableView.barSpacing)
+        render(TopBarIcon(systemName: "list.number"))
+        #expect(TableView.handInfoLabel(handNumber: 0, direction: .left) == "Hand 1, pass left")
+        #expect(TableView.handInfoLabel(handNumber: 2, direction: .across) == "Hand 3, pass across")
+        #expect(TableView.handInfoLabel(handNumber: 3, direction: .hold) == "Hand 4, no passing")
+    }
+
+    /// The trick area holds a card toward each seat (it may give up some height on a small phone, but
+    /// only down to 60%, while the trick is empty during the pass).
+    @Test func trickAreaHoldsFourCards() {
+        for width in [375.0, 402, 440] {
+            let card = TrickView.cardWidth(forTable: width)
+            let area = TrickView.areaSize(forTable: width)
+            #expect(area.width >= card * 2.5 && area.height >= card * 1.42 + 2 * card * 0.76)
+            #expect(TrickView.areaHeight(forTable: width) == area.height)
+        }
+    }
+
     @Test func dialogsRender() {
-        render(NewGameDialog(prompt: NewGamePrompt(mode: .ranked, forfeitsRanked: true), onConfirm: {}, onCancel: {}))
-        render(NewGameDialog(prompt: NewGamePrompt(mode: .practice(.casual), forfeitsRanked: false), onConfirm: {}, onCancel: {}))
+        render(NewGameDialog(prompt: NewGamePrompt(mode: .ranked, forfeitsRanked: true), onConfirm: {}, onKeepPlaying: {}, onCancel: {}))
+        render(NewGameDialog(prompt: NewGamePrompt(mode: .practice(.casual), forfeitsRanked: false), onConfirm: {}, onKeepPlaying: {}, onCancel: {}))
         render(PracticePicker(onPick: { _ in }, onCancel: {}))
         #expect(BotTier.allCases.allSatisfy { !$0.practiceBlurb.isEmpty })
     }

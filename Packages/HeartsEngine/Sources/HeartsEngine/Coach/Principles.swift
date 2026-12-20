@@ -20,17 +20,18 @@ public enum PrincipleKind: String, Sendable, CaseIterable {
     case leadLowHeart
     case safeLowLead
     case leadIntoVoid
+    case highSpadeUnderQueen
 
-    /// The idea in a few words, for mentioning it as an alternative ("…is also a good plan").
-    var plan: String? {
+    /// The idea as an alternative card, finishing "Also a good choice: …" (nil: not worth naming).
+    func alternative(_ card: Card) -> String? {
         switch self {
-        case .fishForQueen: "leading a low spade to flush out the Q♠"
-        case .voidShortSuit: "getting rid of your short suit"
-        case .cashSafeHighCard: "playing a high card while everyone can still follow suit"
+        case .fishForQueen: "the \(card), a low spade to flush out the Q♠"
+        case .voidShortSuit: "the \(card), to start running out of \(card.suit.name)"
+        case .cashSafeHighCard: "the \(card), while everyone can still follow suit"
         case .dumpQueen: "dumping the Q♠"
-        case .dumpHighSpade: "throwing away a high spade"
-        case .stopTheMoon, .spoilTheMoon, .leadToStopMoon: "stopping the moon shot"
-        case .dontFeedTheMoon: "keeping your points away from the moon shooter"
+        case .dumpHighSpade: "the \(card), to get rid of a high spade"
+        case .stopTheMoon, .spoilTheMoon, .leadToStopMoon: "the \(card), to stop the moon shot"
+        case .dontFeedTheMoon: "the \(card), to keep your points away from the moon shooter"
         default: nil
         }
     }
@@ -42,7 +43,19 @@ public struct Principle: Sendable {
     public let cards: Set<Card>
     /// Higher wins ties; negative means "avoid".
     public let priority: Int
+    /// Points the search may rate this card worse than the best and it still gets picked, for plays
+    /// that are right for a reason the playouts undervalue (0: only within the search's noise).
+    public var tolerance: Double = 0
     let reason: @Sendable (Card) -> String
+
+    init(kind: PrincipleKind, cards: Set<Card>, priority: Int, tolerance: Double = 0,
+         reason: @escaping @Sendable (Card) -> String) {
+        self.kind = kind
+        self.cards = cards
+        self.priority = priority
+        self.tolerance = tolerance
+        self.reason = reason
+    }
 
     public func reason(for card: Card) -> String { reason(card) }
 }
@@ -70,6 +83,17 @@ public enum Principles {
         let best = matching.filter { $0.priority > 0 }.map(\.priority).max() ?? 0
         let avoid = matching.filter { $0.priority < 0 }.map(\.priority).reduce(0, +)
         return best + avoid
+    }
+
+    /// True when `card` is the A♠ or K♠, it would be winning the trick, the Q♠ is still with another
+    /// player, and someone still has to play: they can drop the queen on it without any risk.
+    static func queenCanLand(on card: Card, state: GameState, tracker: CardTracker) -> Bool {
+        guard card.suit == .spades, card.rank > .queen, tracker.queenOfSpadesOut,
+              let trick = state.currentTrick, trick.plays.count < 3 else { return false }
+        if let lead = trick.leadSuit {
+            guard lead == .spades, let winner = TrickMath.winningCard(trick), card.rank > winner.rank else { return false }
+        }
+        return true
     }
 
     // MARK: - Leading
@@ -102,6 +126,14 @@ public enum Principles {
             })
         }
 
+        // A♠ or K♠ led while the Q♠ is still out: whoever holds her drops her on it for free.
+        let queenBait = Set(options.filter { queenCanLand(on: $0, state: state, tracker: tracker) })
+        if !queenBait.isEmpty {
+            found.append(Principle(kind: .highSpadeUnderQueen, cards: queenBait, priority: -50) { card in
+                "The Q♠ is still out, so whoever holds it can drop it on the \(card)."
+            })
+        }
+
         // Fish for the queen: low spades are safe when you hold nothing that can catch her.
         let mySpades = tracker.hand(in: .spades)
         let holdsBigSpade = mySpades.contains { $0.rank >= .queen }
@@ -128,9 +160,23 @@ public enum Principles {
         for suit in [Suit.clubs, .diamonds] where !voidSuits.contains(suit) && ledBefore(suit) <= 1 {
             let high = Set(options.filter { $0.suit == suit && $0.rank >= .jack })
             guard !high.isEmpty else { continue }
-            found.append(Principle(kind: .cashSafeHighCard, cards: high, priority: 60) { card in
+            let cash: @Sendable (Card) -> String = { card in
                 "Play the \(card) now, while everyone still has \(suit.name) and can't dump points on it."
-            })
+            }
+            // Holding a sure winner and a lower high card (A♦ and Q♦ with the K♦ out): cash the sure one
+            // first. It wins this safe trick just the same, and the lower one keeps its chance to lose later.
+            let bosses = high.filter { MoonPolicy.isBoss($0, state: state, seat: me) }
+            if !bosses.isEmpty,
+               let kept = high.subtracting(bosses).max(by: { $0.rank < $1.rank }) {
+                let beaters = tracker.unseen(in: suit).filter { $0.rank > kept.rank }
+                let beater = beaters.count == 1 ? "the \(beaters[0])" : "a higher \(suit.singular)"
+                found.append(Principle(kind: .cashSafeHighCard, cards: bosses, priority: 62) { card in
+                    cash(card) + " Keep the \(kept) for later: it can still lose to \(beater) then."
+                })
+                found.append(Principle(kind: .cashSafeHighCard, cards: high.subtracting(bosses), priority: 60, reason: cash))
+            } else {
+                found.append(Principle(kind: .cashSafeHighCard, cards: high, priority: 60, reason: cash))
+            }
         }
 
         // A low heart when plenty of higher ones are still out.
@@ -232,6 +278,12 @@ public enum Principles {
         }
 
         // Following suit.
+        let queenBait = Set(options.filter { queenCanLand(on: $0, state: state, tracker: tracker) })
+        if !queenBait.isEmpty {
+            found.append(Principle(kind: .highSpadeUnderQueen, cards: queenBait, priority: -50) { card in
+                "The Q♠ is still out, so a player after you can drop it on the \(card)."
+            })
+        }
         if lead == .spades, winner.rank > .queen, options.contains(.queenOfSpades) {
             found.append(Principle(kind: .queenOnHigherSpade, cards: [.queenOfSpades], priority: 95) { _ in
                 "The \(winner) is winning this trick, so drop the Q♠ on it!"
@@ -241,9 +293,16 @@ public enum Principles {
         let ducks = options.filter { $0.rank < winner.rank && $0 != .queenOfSpades }
         if isLast, points <= 0,
            let top = options.filter({ $0 != .queenOfSpades }).max(by: byRank), top.rank > winner.rank {
-            found.append(Principle(kind: .winCleanTrickLast, cards: [top], priority: 65) { card in
-                "You play last and this trick has no points, so win it with the \(card) and get rid of a high card."
-            })
+            if state.completedTricks.isEmpty {
+                // No points are allowed on the first trick: winning it last is free, whatever the playouts say.
+                found.append(Principle(kind: .winCleanTrickLast, cards: [top], priority: 65, tolerance: 1.5) { card in
+                    "No points can be played on the first trick and you play last, so win it with the \(card) and get rid of a high card."
+                })
+            } else {
+                found.append(Principle(kind: .winCleanTrickLast, cards: [top], priority: 65) { card in
+                    "You play last and this trick has no points, so win it with the \(card) and get rid of a high card."
+                })
+            }
         }
         if let duck = ducks.max(by: byRank) {
             let pts = points > 0 ? " The trick already has \(points) point\(points == 1 ? "" : "s") in it." : ""

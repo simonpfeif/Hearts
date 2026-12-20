@@ -19,6 +19,8 @@ struct GameDialog<Content: View>: View {
                 .background(.white, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
                 .shadow(color: .black.opacity(0.3), radius: 24, y: 10)
                 .padding(.horizontal, 24)
+                // A tall one (a long game's scoreboard) stays clear of the screen's edges.
+                .padding(.vertical, 12)
         }
     }
 }
@@ -40,6 +42,9 @@ struct DialogSecondaryButtonStyle: ButtonStyle {
 struct NewGameDialog: View {
     let prompt: NewGamePrompt
     var onConfirm: () -> Void
+    /// "Keep Playing": back into the game in progress.
+    var onKeepPlaying: () -> Void
+    /// Tapping outside: just close the dialog.
     var onCancel: () -> Void
 
     var body: some View {
@@ -61,7 +66,7 @@ struct NewGameDialog: View {
                 .buttonStyle(PillButtonStyle())
                 .padding(.top, 4)
                 .accessibilityIdentifier("dialog.confirm")
-            Button("Keep Playing", action: onCancel)
+            Button("Keep Playing", action: onKeepPlaying)
                 .buttonStyle(DialogSecondaryButtonStyle())
                 .accessibilityIdentifier("dialog.cancel")
         }
@@ -140,7 +145,7 @@ extension BotTier {
     /// What playing against this tier is like, for the practice picker.
     var practiceBlurb: String {
         switch self {
-        case .rookie: "Plays almost any card"
+        case .rookie: "A beginner who makes mistakes"
         case .casual: "Simple rules of thumb"
         case .solid: "Counts cards and ducks well"
         case .sharp: "Also stops moon shots"

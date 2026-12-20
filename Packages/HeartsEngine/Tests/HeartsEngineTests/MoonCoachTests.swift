@@ -584,6 +584,31 @@ struct MoonCoachTests {
         }
     }
 
+    /// A defender who can't stop this trick keeps the cards that can stop a later one: the lowest card
+    /// under the shooter's winner, and the lowest safe card when discarding.
+    @Test func defendersKeepTheirStoppers() throws {
+        var state = deal([
+            "Ah Qh 2h 3c 7c 4d 5d 6d 7d 8d 9d 10d Jd",
+            "Kh 7h Jc Qc Kc 2s 3s 4s 5s 6s 7s 8s 9s",
+            "Jh 3h Ac 10s Js Qs Ks As 2d 3d Qd Kd Ad",
+            "2c 4c 5c 6c 8c 9c 10c 4h 5h 6h 8h 9h 10h",
+        ])
+        try state.apply(.play(seat: 3, card: c("2c")[0]))
+        try state.apply(.play(seat: 0, card: c("3c")[0]))
+        try state.apply(.play(seat: 1, card: c("Jc")[0]))
+        try state.apply(.play(seat: 2, card: c("Ac")[0]))
+        // Leo (2) leads a diamond, Kai throws a heart, and you win it with the J♦ (shooting: one point, all yours).
+        try state.apply(.play(seat: 2, card: c("2d")[0]))
+        try state.apply(.play(seat: 3, card: c("4h")[0]))
+        try state.apply(.play(seat: 0, card: c("Jd")[0]))
+        // Maya (1) has no diamonds: on your trick she throws a low spade, not a high club.
+        #expect(MoonPolicy.defend(state, seat: 1, shooter: 0) == c("2s")[0])
+        try state.apply(.play(seat: 1, card: c("2s")[0]))
+        // You lead the A♥: Maya follows with the 7♥ and keeps the K♥, which beats your Q♥ later.
+        try state.apply(.play(seat: 0, card: c("Ah")[0]))
+        #expect(MoonPolicy.defend(state, seat: 1, shooter: 0) == c("7h")[0])
+    }
+
     @Test func aMonsterHandShootsInPlayouts() {
         let state = deal(monster)
         var shots = 0

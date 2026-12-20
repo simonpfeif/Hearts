@@ -89,6 +89,7 @@ struct RootView: View {
         .overlay {
             if let prompt = pendingNewGame {
                 NewGameDialog(prompt: prompt, onConfirm: { startOver(prompt) },
+                              onKeepPlaying: keepPlaying,
                               onCancel: { pendingNewGame = nil })
                     .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
@@ -129,6 +130,12 @@ struct RootView: View {
         }
     }
 
+    /// "Keep Playing" in the new-game dialog: back into the game you were asked about.
+    private func keepPlaying() {
+        pendingNewGame = nil
+        continueGame()
+    }
+
     private func startOver(_ prompt: NewGamePrompt) {
         pendingNewGame = nil
         if prompt.forfeitsRanked {
@@ -166,7 +173,9 @@ struct RootView: View {
         }
         // Ranked games always use standard rules so LP is comparable; custom rules are for practice.
         let rules = mode == .ranked ? RuleSet.standard : prefs.rules
+        let mistakeRate = mode == .ranked ? ProgressionConfig.standard.beginnerMistakeRate(for: progress.rank) : nil
         show(GameController(rules: rules, tiers: tiers, ranked: mode == .ranked, seed: seed,
+                            beginnerMistakeRate: mistakeRate,
                             cpuDelay: 0.4 / prefs.cpuSpeed,
                             trickPause: 1.1 / prefs.cpuSpeed,
                             autoPlayForcedMoves: prefs.autoPlayForced))

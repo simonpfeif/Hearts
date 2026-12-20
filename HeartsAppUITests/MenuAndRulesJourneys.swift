@@ -53,11 +53,15 @@ final class MenuAndRulesJourneys: JourneyTestCase {
         XCTAssertTrue(element("table.hintBubble").waitForExistence(timeout: 5), "the hint is still there when you come back")
     }
 
-    /// Starting a new game over a ranked game in progress asks first, and confirming forfeits it.
+    /// Starting a new game over a ranked game in progress asks first. Keep Playing goes back into
+    /// that game; confirming starts a fresh one.
     func testNewGameOverAGameInProgressAsksFirst() {
         launch()
-        waitFor(element("home.play")).tap()
-        waitFor(element("table.pass"))
+        // Pass, so the game in progress is told apart from a fresh one (which deals the J♦ again).
+        startGameAndPass()
+        let start = NSPredicate(format: "label == 'Tap the 2♣ to start'")
+        expectation(for: start, evaluatedWith: element("table.status"))
+        waitForExpectations(timeout: 15)
         element("table.exit").tap()
         waitFor(element("home.newGame")).tap()
 
@@ -66,12 +70,24 @@ final class MenuAndRulesJourneys: JourneyTestCase {
         XCTAssertEqual(waitFor(element("dialog.title")).label, "Are you sure you want to start a new game?")
         XCTAssertTrue(element("dialog.message").label.contains("last-place finish"))
         element("dialog.cancel").tap()
-        XCTAssertTrue(waitFor(element("home.continue")).exists, "Keep Playing keeps your game")
+        XCTAssertTrue(waitFor(card("2-clubs")).exists, "Keep Playing goes back into your game")
+        XCTAssertFalse(card("J-diamonds").exists, "it's the same game: the J♦ was passed")
+        XCTAssertFalse(element("table.pass").exists)
         XCTAssertFalse(element("dialog.newGame").exists)
+
+        element("table.exit").tap()
+        waitFor(element("home.newGame")).tap()
+        waitFor(element("dialog.newGame"))
+        // Tapping outside the dialog just closes it.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element("dialog.newGame"))
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(element("home.continue").exists, "your game is still there to continue")
 
         element("home.newGame").tap()
         waitFor(element("dialog.confirm")).tap()
         XCTAssertTrue(waitFor(element("table.pass")).exists, "a fresh game starts")
+        XCTAssertTrue(card("J-diamonds").exists, "with a fresh deal")
     }
 
     func testPassingThenLeadingTheTwoOfClubs() {

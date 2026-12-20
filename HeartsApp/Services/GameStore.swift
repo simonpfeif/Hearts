@@ -12,6 +12,8 @@ struct SavedGame: Codable, Equatable {
     var ranked: Bool?
     /// State before the first card of the current hand, for the coach's review.
     var handStart: GameState?
+    /// The beginners' mistake rate at this table (Bronze gets sharper each division; nil: the default).
+    var beginnerMistakeRate: Double? = nil
 }
 
 /// Keeps the game in progress in a small JSON file so it survives the app closing.

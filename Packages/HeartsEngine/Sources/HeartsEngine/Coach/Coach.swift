@@ -29,8 +29,10 @@ extension Suit {
 }
 
 /// "A", "A and B", "A, B and C".
-func listed(_ cards: [Card]) -> String {
-    let names = cards.map(\.description)
+func listed(_ cards: [Card]) -> String { listed(cards.map(\.description)) }
+
+/// "Ruby", "Ruby and Kai", "Ruby, Leo and Kai".
+func listed(_ names: [String]) -> String {
     guard names.count > 1 else { return names.first ?? "" }
     return names.dropLast().joined(separator: ", ") + " and " + names.last!
 }
@@ -87,7 +89,15 @@ public enum Coach {
             if let hint = moonHint(moon, normal: analysis, state: state, seat: seat) { return hint }
             moonLine = moon
         }
-        let close = analysis.closeToBest()
+        // Within the search's noise, plus any card whose principle allows a little more (a free first trick).
+        let top = analysis.best
+        let tolerated = analysis.cards.filter { option in
+            principles.contains { principle in
+                principle.tolerance > 0 && principle.cards.contains(option.card)
+                    && option.value - top.value <= principle.tolerance + 1.5 * analysis.standardError(option.card, versus: top.card)
+            }
+        }
+        let close = analysis.closeToBest() + tolerated.filter { option in !analysis.closeToBest().contains { $0.card == option.card } }
         // Highest principle score first; the search's value breaks remaining ties.
         let pick = close.max { a, b in
             let sa = Principles.score(a.card, in: principles), sb = Principles.score(b.card, in: principles)
@@ -95,7 +105,7 @@ public enum Coach {
         }!
         let group = equivalents(of: pick.card, among: options, state: state)
 
-        let reason = reasonFor(pick, principles: principles, state: state)
+        let reason = reasonFor(pick, principles: principles, state: state, names: names)
         var details: [String] = moonOver(state: state, seat: seat, names: names)
             + moonEndsThisTrick(state: state, seat: seat, pick: pick.card)
         if let moonLine { details += moonDoubts(moonLine, state: state, seat: seat, pick: pick.card) }
@@ -104,22 +114,41 @@ public enum Coach {
             details.append("The \(listed(others)) \(others.count == 1 ? "works" : "work") exactly the same.")
         }
         let best = analysis.best
-        if !group.contains(best.card), Principles.strongest(for: best.card, in: principles) != nil {
+        // Not when the reason already weighed the two (cash the A♦, keep the Q♦): same idea, same suit.
+        let pickIdea = Principles.strongest(for: pick.card, in: principles)
+        // Nor when the pick's own principle is sure of itself (a free first trick).
+        if !group.contains(best.card), let bestIdea = Principles.strongest(for: best.card, in: principles),
+           !(bestIdea.kind == pickIdea?.kind && best.card.suit == pick.card.suit), (pickIdea?.tolerance ?? 0) == 0 {
             details.append("Close call: the \(best.card) is about as good.")
         }
-        // A clearly stronger idea the search measured as worse here: name it, so the hint doesn't hide it.
-        let pickPriority = Principles.strongest(for: pick.card, in: principles)?.priority ?? 0
+        // A stronger idea the search rated a little worse here: name its card, so the hint doesn't hide it.
+        // Not when the search rated it clearly worse: then it isn't a good choice.
+        let pickPriority = pickIdea?.priority ?? 0
         if let other = principles.filter({ $0.priority > pickPriority && $0.cards.isDisjoint(with: group) })
-            .max(by: { $0.priority < $1.priority }), let plan = other.kind.plan {
-            details.append("Also reasonable: \(plan).")
+            .max(by: { $0.priority < $1.priority }),
+           let card = analysis.cards.filter({ other.cards.contains($0.card) }).min(by: { $0.value < $1.value }),
+           card.value - top.value <= 1.5, let alternative = other.kind.alternative(card.card) {
+            details.append("Also a good choice: \(alternative).")
         }
         return Hint(cards: [pick.card] + group.filter { $0 != pick.card }, reason: reason, details: details)
     }
 
     /// The reason for a hinted card: its principle, unless what the search measured contradicts it.
-    static func reasonFor(_ pick: CardAnalysis, principles: [Principle], state: GameState? = nil) -> String {
+    static func reasonFor(_ pick: CardAnalysis, principles: [Principle], state: GameState? = nil,
+                          names: [String]? = nil) -> String {
         let card = pick.card
         let sure = state.map { certainlyWins(card, state: $0) } ?? false
+        // A K♠ or A♠ the Q♠ could still land on: when it's the best card anyway, say why (now is the safest time).
+        if let state, let seat = state.turn, let trick = state.currentTrick,
+           Principles.queenCanLand(on: card, state: state, tracker: CardTracker(state: state, seat: seat)),
+           !state.legalPlays(for: seat).allSatisfy({ certainlyWins($0, state: state) }) {
+            let later = "Kept for later, it could still catch the Q♠."
+            guard trick.leadSuit != nil else { return "Lead the \(card) to get rid of it now. \(later)" }
+            let after = (trick.plays.count + 1..<4).map { (trick.leader + $0) % 4 }
+            let who = names.map { names in listed(after.map { names[$0] }) }
+                ?? (after.count == 1 ? "one player" : "\(after.count) players")
+            return "Get rid of the \(card) now, while only \(who) can drop the Q♠ on it. \(later)"
+        }
         if let principle = Principles.strongest(for: card, in: principles) {
             // These reasons promise someone else wins the trick; don't say that if they usually won't.
             let promisesLosing: Set<PrincipleKind> = [.safeLowLead, .leadLowHeart, .duck, .cantDuckPlayLow]
@@ -129,9 +158,15 @@ public enum Coach {
         }
         guard pick.winsTrick > 0.6 || sure else { return "Play the \(card). It's your safest option here." }
         guard let state else { return "Play the \(card). It will probably win this trick." }
-        let (worth, hasPoints) = pointsText(state, adding: card)
+        let (points, hasPoints) = pointsText(state, adding: card)
+        var worth = points
         // ", but it's only 4 points." / ", and there are no points in it so far."
-        let tail = (hasPoints ? ", but " : ", and ") + worth
+        var tail = (hasPoints ? ", but " : ", and ") + worth
+        // "No points so far" undersells a high spade: the Q♠ can still land on it.
+        if let seat = state.turn, Principles.queenCanLand(on: card, state: state, tracker: CardTracker(state: state, seat: seat)) {
+            worth = "the Q♠ is still out and could land on it."
+            tail = ", but " + worth
+        }
         guard sure else { return "Play the \(card). It will probably win this trick" + tail }
         // Certain: say so. When every card you can play wins it, there's nothing to choose but which.
         let forced = state.legalPlays(for: state.turn ?? 0).allSatisfy { certainlyWins($0, state: state) }

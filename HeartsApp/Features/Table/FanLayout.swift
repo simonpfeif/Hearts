@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import HeartsEngine
 
 /// Where each card in your hand sits: a gentle arc, like cards held in a hand. Cards are big, overlap
 /// so each shows a strip you can tap, and the last card may hang a little off the right edge.
@@ -61,6 +62,27 @@ struct FanLayout: Equatable {
         }
         self.slots = slots
         height = width * 1.42 + (slots.map(\.y).max() ?? 0)
+    }
+
+    /// Where card `index` is drawn: the center of the tilted card, measured from the top of the fan.
+    ///
+    /// A card tilts about its bottom edge, which also moves its center sideways and down a little. The
+    /// hand places each card at this center and turns it about the center, which looks the same but
+    /// keeps the card's frame on the card. So everything attached to the card (its outlines, the 2♣'s
+    /// bounce, taps, VoiceOver and the flight to the trick) lines up with what you see.
+    func center(of index: Int) -> CGPoint {
+        let slot = slots[index]
+        let a = slot.angle * .pi / 180
+        let half = cardHeight / 2
+        return CGPoint(x: slot.x + half * CGFloat(sin(a)), y: slot.y + half + half * (1 - CGFloat(cos(a))))
+    }
+
+    /// The tilt a card had in the hand just before it left it, given the cards still there (the hand is
+    /// kept sorted, so the card goes back where it was). The trick card starts its flight at this tilt.
+    static func tilt(ofCardLeaving card: Card, remaining: [Card], containerWidth: CGFloat) -> Double {
+        let before = (remaining + [card]).sorted()
+        guard let index = before.firstIndex(of: card) else { return 0 }
+        return FanLayout(count: before.count, containerWidth: containerWidth).slots[index].angle
     }
 
     /// Where on card `index` its visible part is (for VoiceOver and taps): the strip left of the next

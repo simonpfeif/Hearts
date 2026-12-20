@@ -25,9 +25,11 @@ final class GameController {
 
     private(set) var state: GameState
     let players: [PlayerInfo]
-    private let bots: [Int: any Bot]
+    let bots: [Int: any Bot]
     private let seed: UInt64
     private let tiers: [BotTier]
+    /// Overrides the beginners' mistake rate (Bronze divisions); nil: the tier's default.
+    let beginnerMistakeRate: Double?
     /// Ranked games count toward your league; practice games don't.
     let ranked: Bool
     /// Called once when a game ends; returns the league/XP update to show.
@@ -121,7 +123,7 @@ final class GameController {
     private(set) var hintTask: Task<Void, Never>?
 
     init(rules: RuleSet, tiers: [BotTier], ranked: Bool = false, seed: UInt64 = .random(in: 0...UInt64.max),
-         cpuDelay: Double = 0.4, trickPause: Double = 1.1, autoPlayForcedMoves: Bool = false,
+         beginnerMistakeRate: Double? = nil, cpuDelay: Double = 0.4, trickPause: Double = 1.1, autoPlayForcedMoves: Bool = false,
          store: GameStore? = .live, defaults: UserDefaults = AppEnvironment.defaults,
          timeScale: Double = AppEnvironment.timeScale) {
         precondition(tiers.count == 3)
@@ -132,6 +134,7 @@ final class GameController {
         buzzEveryCard = defaults.bool(forKey: Haptics.everyCardKey)
         self.seed = seed
         self.tiers = tiers
+        self.beginnerMistakeRate = beginnerMistakeRate
         self.ranked = ranked
         state = GameState(rules: rules, seed: seed)
         var rng = SeededRNG(seed: seed ^ 0x5EED)
@@ -152,7 +155,7 @@ final class GameController {
         self.rng = rng
         bots = Dictionary(uniqueKeysWithValues: (1...3).map { seat in
             let tier = tiers[seat - 1]
-            return (seat, tier.makeBot())
+            return (seat, tier.makeBot(blunderRate: tier == .rookie ? beginnerMistakeRate : nil))
         })
     }
 
@@ -295,7 +298,7 @@ final class GameController {
                      store: GameStore? = .live, defaults: UserDefaults = AppEnvironment.defaults,
                      timeScale: Double = AppEnvironment.timeScale) {
         self.init(rules: saved.state.rules, tiers: saved.tiers, ranked: saved.ranked ?? false, seed: saved.seed,
-                  cpuDelay: cpuDelay, trickPause: trickPause, autoPlayForcedMoves: autoPlayForcedMoves,
+                  beginnerMistakeRate: saved.beginnerMistakeRate, cpuDelay: cpuDelay, trickPause: trickPause, autoPlayForcedMoves: autoPlayForcedMoves,
                   store: store, defaults: defaults, timeScale: timeScale)
         state = saved.state
         rng = saved.rng
@@ -315,7 +318,8 @@ final class GameController {
 
     /// Everything needed to resume this game.
     var snapshot: SavedGame {
-        SavedGame(seed: seed, tiers: tiers, state: state, rng: rng, ranked: ranked, handStart: handStart)
+        SavedGame(seed: seed, tiers: tiers, state: state, rng: rng, ranked: ranked, handStart: handStart,
+                  beginnerMistakeRate: beginnerMistakeRate)
     }
 
     /// Sleeps for an animation pause, scaled by `timeScale`.

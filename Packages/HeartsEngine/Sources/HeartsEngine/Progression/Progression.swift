@@ -97,11 +97,11 @@ public struct ProgressionConfig: Sendable {
     public func xpToNextLevel(from level: Int) -> Int { 150 + 50 * (level - 1) }
 
     /// CPU opponents for each rank (division I swaps in a stronger bot than III).
+    /// Bronze is all beginners (they never go for the moon); they get sharper each division,
+    /// see `beginnerMistakeRate(for:)`. From Silver up, each division swaps in one stronger CPU.
     public func opponents(for rank: LeagueRank) -> [BotTier] {
         switch (rank.league, rank.division) {
-        case (.bronze, 3): [.rookie, .rookie, .casual]
-        case (.bronze, 2): [.rookie, .casual, .casual]
-        case (.bronze, _): [.casual, .casual, .casual]
+        case (.bronze, _): [.rookie, .rookie, .rookie]
         case (.silver, 3): [.casual, .casual, .solid]
         case (.silver, 2): [.casual, .solid, .solid]
         case (.silver, _): [.solid, .solid, .solid]
@@ -116,6 +116,23 @@ public struct ProgressionConfig: Sendable {
         case (.diamond, _): [.expert, .master, .master]
         case (.champion, _): [.master, .master, .master]
         }
+    }
+
+    /// How often the Bronze beginners make a mistake, by division, so Bronze gets harder like
+    /// every other league. With no mistakes a beginner plays about as well as a Casual CPU,
+    /// which leads into Silver III. nil: the tier's default (outside Bronze).
+    public func beginnerMistakeRate(for rank: LeagueRank) -> Double? {
+        guard rank.league == .bronze else { return nil }
+        return switch rank.division {
+        case 3: 0.40
+        case 2: 0.30
+        default: 0.20
+        }
+    }
+
+    /// The bots for a ranked table at this rank.
+    public func makeOpponentBots(for rank: LeagueRank) -> [any Bot] {
+        opponents(for: rank).map { $0.makeBot(blunderRate: $0 == .rookie ? beginnerMistakeRate(for: rank) : nil) }
     }
 }
 

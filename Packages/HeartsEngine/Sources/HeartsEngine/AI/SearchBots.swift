@@ -238,8 +238,10 @@ enum Rollout {
             if let heart = options.filter({ $0.suit == .hearts }).max(by: byRank) { return heart }
             return options.max(by: byRank)!
         }
-        if let duck = options.filter({ $0.rank < winner.rank && $0 != .queenOfSpades }).max(by: byRank) { return duck }
+        // The K♠ or A♠ is winning: drop the Q♠ on it. Any player holding her would, and a playout that
+        // ducks with another spade instead makes leading a high spade look safe when it isn't.
         if options.contains(.queenOfSpades), winner.suit == .spades, winner.rank > .queen { return .queenOfSpades }
+        if let duck = options.filter({ $0.rank < winner.rank && $0 != .queenOfSpades }).max(by: byRank) { return duck }
         let pool = options.filter { $0 != .queenOfSpades }
         let choices = pool.isEmpty ? options : pool
         return trick.plays.count == 3 ? choices.max(by: byRank)! : choices.min(by: byRank)!

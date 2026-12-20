@@ -19,6 +19,38 @@ struct PersistenceAndProgressTests {
         #expect(store.load() == nil)
     }
 
+    /// Bronze beginners get sharper each division, and a resumed game keeps the same table.
+    @Test func aBronzeTablesMistakeRateIsUsedAndSurvivesResume() throws {
+        let store = freshStore()
+        let rate = try #require(ProgressionConfig.standard.beginnerMistakeRate(for: LeagueRank(.bronze, 1)))
+        let game = GameController(rules: .standard, tiers: [.rookie, .casual, .rookie], ranked: true, seed: 8,
+                                  beginnerMistakeRate: rate, cpuDelay: 0, trickPause: 0, store: store,
+                                  defaults: freshDefaults(), timeScale: 0)
+        #expect((game.bots[1] as? BeginnerBot)?.mistakeRate == rate)
+        #expect((game.bots[3] as? BeginnerBot)?.mistakeRate == rate)
+        #expect(!(game.bots[2] is BeginnerBot)) // only beginners take the Bronze rate
+        store.save(game.snapshot)
+        let saved = try #require(store.load())
+        #expect(saved.beginnerMistakeRate == rate)
+        let resumed = GameController(saved: saved, cpuDelay: 0, trickPause: 0, autoPlayForcedMoves: false,
+                                     store: nil, defaults: freshDefaults(), timeScale: 0)
+        #expect((resumed.bots[1] as? BeginnerBot)?.mistakeRate == rate)
+        // Practice games (no rate) keep the tier's default.
+        #expect((makeGame().bots[1] as? BeginnerBot)?.mistakeRate == BotTier.rookie.defaultBlunderRate)
+    }
+
+    /// Saves from before Bronze divisions had their own mistake rate still load, with the default.
+    @Test func oldSavesWithoutAMistakeRateStillLoad() throws {
+        let store = freshStore()
+        store.save(makeGame(seed: 4).snapshot)
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? [String: Any])
+        #expect(json["beginnerMistakeRate"] == nil)
+        json.removeValue(forKey: "beginnerMistakeRate")
+        try JSONSerialization.data(withJSONObject: json).write(to: store.url)
+        let saved = try #require(store.load())
+        #expect(saved.beginnerMistakeRate == nil)
+    }
+
     @Test func corruptSaveLoadsAsNothing() throws {
         let store = freshStore()
         try FileManager.default.createDirectory(at: store.url.deletingLastPathComponent(), withIntermediateDirectories: true)

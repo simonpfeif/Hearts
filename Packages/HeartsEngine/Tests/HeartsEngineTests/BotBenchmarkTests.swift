@@ -22,6 +22,18 @@ private func benchmark(strong: any Bot, weak: any Bot, games: Int = 200) -> (str
         #expect(r.strong < r.weak * 0.8)
     }
 
+    @Test func beginnerBeatsRandom() {
+        let r = benchmark(strong: BotTier.rookie.makeBot(), weak: RookieBot())
+        print("Beginner (Rookie tier) \(r.strong) vs random \(r.weak) points/hand")
+        #expect(r.strong < r.weak * 0.8)
+    }
+
+    @Test func casualBeatsBeginner() {
+        let r = benchmark(strong: BotTier.casual.makeBot(), weak: BotTier.rookie.makeBot())
+        print("Casual tier \(r.strong) vs Rookie tier \(r.weak) points/hand")
+        #expect(r.strong < r.weak)
+    }
+
     @Test func solidBeatsCasual() {
         let r = benchmark(strong: SolidBot(), weak: CasualBot())
         print("Solid \(r.strong) vs Casual \(r.weak) points/hand")

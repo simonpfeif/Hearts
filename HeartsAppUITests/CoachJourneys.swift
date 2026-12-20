@@ -90,13 +90,12 @@ final class CoachJourneys: JourneyTestCase {
         let hinted = hand.matching(NSPredicate(format: "value CONTAINS 'hinted'"))
         XCTAssertGreaterThan(hinted.count, 0, "the hint should mark a card")
         usleep(500_000) // let any (unwanted) lift animation finish
-        for (id, frame) in before {
+        // The 2♣ bobs on its own to prompt "Tap the 2♣ to start" (along its tilt in the fan, so a little
+        // sideways too); that's not the hint.
+        for (id, frame) in before where id != "hand.2-clubs" {
             let now = element(id).frame
             XCTAssertEqual(now.minX, frame.minX, accuracy: 1, "\(id) moved sideways")
-            // The 2♣ bobs on its own to prompt "Tap the 2♣ to start"; that's not the hint.
-            if id != "hand.2-clubs" {
-                XCTAssertEqual(now.minY, frame.minY, accuracy: 1, "\(id) moved up or down")
-            }
+            XCTAssertEqual(now.minY, frame.minY, accuracy: 1, "\(id) moved up or down")
         }
     }
 

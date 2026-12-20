@@ -96,30 +96,7 @@ struct HandSummaryView: View {
     }
 
     private func row(seat: Int) -> some View {
-        let player = game.players[seat]
-        let delta = result.scoreDeltas[seat]
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(player.tint.gradient).frame(width: 40, height: 40)
-                Text(player.avatar).font(.system(size: 22))
-            }
-            Text(player.name)
-                .font(.rounded(17, .bold))
-                .foregroundStyle(Theme.ink)
-            Spacer()
-            Text(delta == 0 ? "—" : (delta > 0 ? "+\(delta)" : "\(delta)"))
-                .font(.rounded(15, .semibold))
-                .foregroundStyle(Self.deltaColor(delta))
-                .frame(width: 44, alignment: .trailing)
-            Text("\(game.state.scores[seat])")
-                .font(.rounded(20, .heavy))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 48, alignment: .trailing)
-                .monospacedDigit()
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(seat == GameController.you ? Theme.red.opacity(0.08) : Color.black.opacity(0.03),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        ScoreRow(player: game.players[seat], delta: result.scoreDeltas[seat], total: game.state.scores[seat])
     }
 }
 

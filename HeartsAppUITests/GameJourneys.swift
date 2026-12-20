@@ -17,6 +17,48 @@ final class GameJourneys: JourneyTestCase {
         waitFor(element("table.pass"))
         XCTAssertTrue(element("table.handInfo").label.contains("Hand 2"))
         XCTAssertTrue(element("table.handInfo").label.contains("right"))
+
+        // The scoreboard now has a row for the hand just played.
+        element("table.scoreboard").tap()
+        waitFor(element("scoreboard.hand.1"))
+        XCTAssertFalse(element("scoreboard.empty").exists)
+        XCTAssertFalse(element("scoreboard.hand.2").exists)
+        element("scoreboard.close").tap()
+        XCTAssertTrue(element("scoreboard").waitForNonExistence(timeout: 5))
+    }
+
+    func testScoreboardOpensFromTheTopBarAndCloses() {
+        launch()
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+
+        // The hand's status sits in the middle of the screen, whatever the buttons beside it.
+        let info = element("table.handInfo")
+        XCTAssertEqual(info.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 1)
+        // Scores are on the scoreboard, not under each player.
+        for seat in 1...3 {
+            XCTAssertFalse(element("seat.\(seat)").label.contains("pts"), "seat \(seat) shows no score")
+        }
+        // The scoreboard is beside the exit button, left of the status.
+        let button = element("table.scoreboard")
+        XCTAssertLessThan(button.frame.maxX, info.frame.minX)
+        XCTAssertGreaterThan(button.frame.minX, element("table.exit").frame.maxX)
+
+        button.tap()
+        waitFor(element("scoreboard"))
+        for seat in 0...3 {
+            XCTAssertTrue(element("scoreboard.total.\(seat)").exists)
+        }
+        XCTAssertTrue(element("scoreboard.empty").exists, "no hands finished yet")
+        element("scoreboard.close").tap()
+        XCTAssertTrue(element("scoreboard").waitForNonExistence(timeout: 5))
+
+        // Tapping the dimmed table around it closes it too, and the game carries on.
+        button.tap()
+        waitFor(element("scoreboard"))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        XCTAssertTrue(element("scoreboard").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element("table.pass").exists)
     }
 
     func testExitAndContinueResumesTheGame() {

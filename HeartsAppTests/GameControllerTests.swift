@@ -405,12 +405,20 @@ struct GameControllerTests {
     // MARK: - Big moments
 
     /// You hold only penalty cards, so even on the first trick you may play the Q♠ or a heart.
-    private func onlyPenaltyCards() -> GameController {
-        let mine = cards("Qs 2h 3h 4h 5h 6h 7h 8h 9h 10h Jh Qh Kh")
-        let game = makeGame()
-        game.setStateForTesting(position(deal(you: mine, twoOfClubsSeat: 1)))
+    /// Seat 1 leads the 2♣ and holds the only other heart with every other suit beside it, so no CPU
+    /// plays a heart before your next turn (a void CPU would sensibly dump it).
+    private func onlyPenaltyCards(rules: RuleSet = .standard) -> GameController {
+        let game = makeGame(rules: rules)
+        game.setStateForTesting(position(onlyPenaltyHands, rules: rules))
         return game
     }
+
+    private let onlyPenaltyHands: [[Card]] = [
+        cards("Qs 2h 3h 4h 5h 6h 7h 8h 9h 10h Jh Qh Kh"),
+        cards("2c 3c 4c 5c 2d 3d 4d 5d 2s 3s 4s 5s Ah"),
+        cards("6c 7c 8c 9c 10c 6d 7d 8d 9d 6s 7s 8s 9s"),
+        cards("Jc Qc Kc Ac 10d Jd Qd Kd Ad 10s Js Ks As"),
+    ]
 
     @Test func queenOfSpadesGetsItsMoment() async {
         let game = onlyPenaltyCards()
@@ -428,9 +436,7 @@ struct GameControllerTests {
     @Test func queenThatDoesNotBreakHearts() async {
         var rules = RuleSet.standard
         rules.queenBreaksHearts = false
-        let mine = cards("Qs 2h 3h 4h 5h 6h 7h 8h 9h 10h Jh Qh Kh")
-        let game = makeGame(rules: rules)
-        game.setStateForTesting(position(deal(you: mine, twoOfClubsSeat: 1), rules: rules))
+        let game = onlyPenaltyCards(rules: rules)
         game.start()
         await game.settle()
         game.play(.queenOfSpades)
@@ -541,6 +547,23 @@ struct GameControllerTests {
         #expect(game.state.rules == .standard, "rules don't change mid-game")
     }
 
+    /// Reported: the hearts-broken animation stuttered after haptics were turned on mid-game. The
+    /// first buzz started the haptic hardware cold; switching haptics on now warms it up right away.
+    @Test func turningHapticsOnMidGameWarmsThemUp() async {
+        let defaults = freshDefaults()
+        let game = makeGame(defaults: defaults)
+        game.start()
+        await game.settle()
+        defaults.set(false, forKey: Haptics.enabledKey)
+        game.applySettings()
+        #expect(!Haptics.enabled)
+        let before = Haptics.preparedCount
+        defaults.set(true, forKey: Haptics.enabledKey)
+        game.applySettings()
+        #expect(Haptics.enabled)
+        #expect(Haptics.preparedCount > before, "the generators are ready before the next big moment")
+    }
+
     /// Reported: the scorecard appeared the instant the last card landed. The last trick stays up
     /// longer, and there's a beat after it's swept before the summary.
     @Test func lastTrickLingersBeforeTheScorecard() async {
@@ -605,7 +628,11 @@ struct GameControllerTests {
         // Later hearts: no new moment, so a queen-free run leaves the last moment unchanged.
         var hearts = 1
         while game.state.phase == .playing, hearts < 4 {
-            guard game.isMyTurn, let card = game.legalCards.filter({ $0 != .queenOfSpades }).min() else { await game.settle(); continue }
+            // Avoid the Q♠ unless it's the only legal card (a spade lead), or this would spin forever.
+            let legal = game.legalCards
+            guard game.isMyTurn, let card = legal.filter({ $0 != .queenOfSpades }).min() ?? legal.first else {
+                await game.settle(); continue
+            }
             game.play(card)
             await game.settle()
             hearts += 1

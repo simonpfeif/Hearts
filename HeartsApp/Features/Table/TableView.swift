@@ -6,8 +6,13 @@ struct TableView: View {
     @State var game: GameController
     @Environment(\.openURL) private var openURL
     @State private var showSettings = false
+    @State private var showScoreboard = false
     /// The table's width, measured: the played cards are sized from it.
     @State private var tableWidth: CGFloat = 393
+    /// Where your hand is, so the cards you pass leave from their places in it.
+    @State private var handFrame: CGRect = .zero
+    /// The table's coordinate space.
+    nonisolated static let space = "table"
     var onExit: () -> Void
     var onPlayAgain: () -> Void
     @Namespace private var cardSpace
@@ -31,10 +36,19 @@ struct TableView: View {
                     SeatView(player: game.players[1], game: game)
                     Spacer(minLength: 0)
                     TrickView(game: game, cardSpace: cardSpace, tableWidth: tableWidth)
+                        // On a small phone with Large text the table may run out of height while the pass
+                        // button (or "Start round") shows: the trick area, empty then, gives up some room so
+                        // the top bar stays clear of the status bar.
+                        .frame(minHeight: TrickView.areaHeight(forTable: tableWidth) * 0.6,
+                               maxHeight: TrickView.areaHeight(forTable: tableWidth))
                     Spacer(minLength: 0)
                     SeatView(player: game.players[3], game: game)
                 }
                 .padding(.horizontal, 8)
+                // Takes the room it needs before the free space below it does.
+                .layoutPriority(1)
+                // Drawn over the rows below it, so a card you play flies over your hand, not under it.
+                .zIndex(1)
                 // The hint floats over this free space instead of taking room in the layout, so a long
                 // hint never pushes your hand down (it may overlap the table above it).
                 Color.clear
@@ -49,6 +63,8 @@ struct TableView: View {
                             .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
                         }
                     }
+                    // A long hint covers the table above it.
+                    .zIndex(2)
                 statusArea
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .trailing) {
@@ -62,11 +78,14 @@ struct TableView: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 22)
                 HandView(game: game, cardSpace: cardSpace)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { handFrame = $0 }
                     .padding(.bottom, 4)
             }
             .modifier(TableShake(trigger: game.shakes))
+            // VoiceOver stays on the scoreboard while it's open.
+            .accessibilityHidden(showScoreboard)
 
-            PassFlightView(game: game)
+            PassFlightView(game: game, handFrame: handFrame)
 
             if let moment = game.moment {
                 MomentView(moment: moment, players: game.players)
@@ -92,12 +111,20 @@ struct TableView: View {
                     .padding(24)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
+
+            if showScoreboard {
+                ScoreboardView(players: game.players, state: game.state) { showScoreboard = false }
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                    .zIndex(1)
+            }
         }
         .animation(Theme.bouncy, value: game.showHandSummary)
+        .animation(Theme.bouncy, value: showScoreboard)
         // Settings at the table; what can change mid-game applies when it closes.
         .sheet(isPresented: $showSettings, onDismiss: { game.applySettings() }) {
             SettingsView(inGame: true)
         }
+        .coordinateSpace(.named(Self.space))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
 
         .onAppear { game.start() }
@@ -111,51 +138,81 @@ struct TableView: View {
         openURL(link.url)
     }
 
+    /// Two round buttons each side and the hand's status in the middle. The sides are the same width,
+    /// so the status sits in the true center of the screen; it shrinks its text rather than crowd them.
     private var topBar: some View {
-        HStack {
-            Button(action: onExit) {
-                Image(systemName: "xmark")
-                    .font(.rounded(16, .bold))
-                    .frame(width: 38, height: 38)
-                    .background(.ultraThinMaterial, in: Circle())
+        HStack(spacing: 8) {
+            HStack(spacing: Self.barSpacing) {
+                Button(action: onExit) {
+                    TopBarIcon(systemName: "xmark")
+                }
+                .accessibilityLabel("Exit")
+                .accessibilityIdentifier("table.exit")
+                Button { showScoreboard = true } label: {
+                    TopBarIcon(systemName: "list.number")
+                }
+                .accessibilityLabel("Scoreboard")
+                .accessibilityIdentifier("table.scoreboard")
+                Spacer(minLength: 0)
             }
-            .accessibilityLabel("Exit")
-            .accessibilityIdentifier("table.exit")
-            Spacer()
-            HStack(spacing: 6) {
-                Text("Hand \(game.state.handNumber + 1)")
-                Text("·").opacity(0.6)
-                Image(systemName: passIcon)
-                Text(game.state.passDirection == .hold ? "Hold" : "Pass \(game.state.passDirection.rawValue)")
+            .frame(width: Self.sideWidth)
+
+            // The long form when it fits; on a small phone with Large text, "Across" instead of "Pass
+            // across" (rather than shrinking the text).
+            ViewThatFits(in: .horizontal) {
+                handInfo(short: false)
+                handInfo(short: true)
+                handInfo(short: true).minimumScaleFactor(0.7)
             }
             .font(.rounded(14, .semibold))
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .padding(.horizontal, 14).padding(.vertical, 8)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
-            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.handInfoLabel(handNumber: game.state.handNumber, direction: game.state.passDirection))
             .accessibilityIdentifier("table.handInfo")
-            Spacer()
-            Button { game.toggleCoach() } label: {
-                Image(systemName: game.coachEnabled ? "graduationcap.fill" : "graduationcap")
-                    .font(.rounded(16, .bold))
-                    .foregroundStyle(game.coachEnabled ? Theme.gold : .white.opacity(0.7))
-                    .frame(width: 38, height: 38)
-                    .background(.ultraThinMaterial, in: Circle())
+
+            HStack(spacing: Self.barSpacing) {
+                Spacer(minLength: 0)
+                Button { game.toggleCoach() } label: {
+                    TopBarIcon(systemName: game.coachEnabled ? "graduationcap.fill" : "graduationcap",
+                               color: game.coachEnabled ? Theme.gold : .white.opacity(0.7))
+                }
+                .accessibilityLabel(game.coachEnabled ? "Coach on" : "Coach off")
+                .accessibilityIdentifier("table.coach")
+                Button { showSettings = true } label: {
+                    TopBarIcon(systemName: "gearshape.fill")
+                }
+                .accessibilityLabel("Settings")
+                .accessibilityIdentifier("table.settings")
             }
-            .accessibilityLabel(game.coachEnabled ? "Coach on" : "Coach off")
-            .accessibilityIdentifier("table.coach")
-            Button { showSettings = true } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.rounded(16, .bold))
-                    .frame(width: 38, height: 38)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .accessibilityLabel("Settings")
-            .accessibilityIdentifier("table.settings")
+            .frame(width: Self.sideWidth)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal)
+        .padding(.horizontal, 12)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Room between the two round buttons on each side, and the width of each side.
+    static let barSpacing: CGFloat = 4
+    static let sideWidth = 2 * TopBarIcon.size + barSpacing
+
+    /// "Hand 3 · ↑ Pass across" (or "Across" when `short`).
+    private func handInfo(short: Bool) -> some View {
+        let direction = game.state.passDirection
+        let pass = direction == .hold ? "Hold" : short ? direction.rawValue.capitalized : "Pass \(direction.rawValue)"
+        return HStack(spacing: 6) {
+            Text("Hand \(game.state.handNumber + 1)")
+            Text("·").opacity(0.6)
+            Image(systemName: passIcon)
+            Text(pass)
+        }
+    }
+
+    /// What VoiceOver reads for the status: "Hand 3, pass across".
+    static func handInfoLabel(handNumber: Int, direction: PassDirection) -> String {
+        "Hand \(handNumber + 1), " + (direction == .hold ? "no passing" : "pass \(direction.rawValue)")
     }
 
     private var passIcon: String {
@@ -204,6 +261,21 @@ struct TableView: View {
     }
 }
 
+/// A round button in the table's top bar.
+struct TopBarIcon: View {
+    let systemName: String
+    var color: Color = .white
+    static let size: CGFloat = 38
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.rounded(16, .bold))
+            .foregroundStyle(color)
+            .frame(width: Self.size, height: Self.size)
+            .background(.ultraThinMaterial, in: Circle())
+    }
+}
+
 // MARK: - Opponent seat
 
 struct SeatView: View {
@@ -228,16 +300,18 @@ struct SeatView: View {
             }
             .animation(Theme.bouncy, value: isTurn)
 
+            // Scores are on the scoreboard (top bar), not under each player.
             Text(player.name)
                 .font(.rounded(13, .bold))
                 .foregroundStyle(.white)
-            Text(points(game.state.scores[player.id]))
-                .font(.rounded(11, .medium))
-                .foregroundStyle(.white.opacity(0.75))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             HaulChips(haul: game.haul(for: player.id))
                 .frame(height: 20)
         }
         .frame(width: 84)
+        // Its full height always: on a short screen the trick area gives up room, not the name.
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("seat.\(player.id)")
     }
@@ -253,17 +327,36 @@ struct TrickView: View {
 
     static func cardWidth(forTable width: CGFloat) -> CGFloat { min(84, max(56, width * 0.2)) }
     private var cardWidth: CGFloat { Self.cardWidth(forTable: tableWidth) }
-    /// How far each seat's card sits from the middle.
+    /// How far each seat's card sits from the middle (as in `areaSize`).
     private var reach: CGFloat { cardWidth * 0.76 }
 
+    /// Set once the table is on screen: cards already in the trick then (a resumed game) don't animate in.
+    @State private var isShown = false
+
+    /// The room the trick needs: four cards, one toward each seat.
+    static func areaSize(forTable width: CGFloat) -> CGSize {
+        let card = cardWidth(forTable: width)
+        let reach = card * 0.76
+        return CGSize(width: card + 2 * reach + 8, height: card * 1.42 + 2 * reach + 8)
+    }
+    static func areaHeight(forTable width: CGFloat) -> CGFloat { areaSize(forTable: width).height }
+
     var body: some View {
+        let size = Self.areaSize(forTable: tableWidth)
         ZStack {
             if let trick = game.visibleTrick {
                 ForEach(trick.plays, id: \.card) { play in
-                    CardView(card: play.card, width: cardWidth)
-                        .rotationEffect(.degrees(rotation(for: play.seat)))
+                    let offset = position(for: play.seat)
+                    // Your card leaves the hand at its tilt in the fan and turns to its tilt on the table as it
+                    // glides in, instead of snapping straight first.
+                    let startTilt = isShown && play.seat == GameController.you
+                        ? FanLayout.tilt(ofCardLeaving: play.card, remaining: game.myHand, containerWidth: tableWidth)
+                        : nil
+                    TrickCard(card: play.card, width: cardWidth, tilt: rotation(for: play.seat), startTilt: startTilt)
+                        // Placed (not offset) so the frame matched with your hand's card is this card's own:
+                        // with an offset, the card would start its flight away from where it sat in the hand.
                         .matchedGeometryEffect(id: play.card, in: cardSpace)
-                        .offset(position(for: play.seat))
+                        .position(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
                         .zIndex(Double(trick.plays.firstIndex(of: play) ?? 0))
                         .transition(.asymmetric(
                             // Your cards glide in from your hand via the matched geometry.
@@ -275,7 +368,8 @@ struct TrickView: View {
                 }
             }
         }
-        .frame(width: cardWidth + 2 * reach + 8, height: cardWidth * 1.42 + 2 * reach + 8)
+        .frame(width: size.width, height: size.height)
+        .onAppear { isShown = true }
     }
 
     private func position(for seat: Int) -> CGSize {
@@ -301,6 +395,31 @@ struct TrickView: View {
     private var sweep: CGSize {
         guard let target = game.sweepTarget else { return .zero }
         return entry(for: target)
+    }
+}
+
+/// A card in the trick, at its tilt on the table. One you just played starts at `startTilt`, its tilt in
+/// your hand, and turns while it flies in.
+struct TrickCard: View {
+    let card: Card
+    let width: CGFloat
+    let tilt: Double
+    @State private var angle: Double
+
+    init(card: Card, width: CGFloat, tilt: Double, startTilt: Double?) {
+        self.card = card
+        self.width = width
+        self.tilt = tilt
+        _angle = State(initialValue: startTilt ?? tilt)
+    }
+
+    var body: some View {
+        CardView(card: card, width: width)
+            .rotationEffect(.degrees(angle))
+            .onAppear {
+                guard angle != tilt else { return }
+                withAnimation(Theme.snappy) { angle = tilt }
+            }
     }
 }
 
@@ -331,6 +450,9 @@ struct HandView: View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(cards.enumerated()), id: \.element) { index, card in
                 let slot = fan.slots[index]
+                let center = fan.center(of: index)
+                // Everything drawn on the card (the received and hint outlines, the 2♣'s bounce and glow)
+                // is part of the card before it tilts, so it tilts with it and always fits it.
                 CardView(card: card, width: width, dimmed: dimmed.contains(card))
                     .overlay {
                         if received.contains(card) {
@@ -338,13 +460,14 @@ struct HandView: View {
                                 .strokeBorder(Theme.gold, lineWidth: 3)
                         }
                     }
-                    // The outline is drawn on the card itself, so it moves with it when selected. Hinted cards
-                    // keep their place in the fan (no lift, no reordering) so every card stays visible.
+                    // Hinted cards keep their place in the fan (no lift, no reordering) so every card stays visible.
                     .modifier(HintGlow(active: hinted.contains(card), width: width))
-                    .matchedGeometryEffect(id: card, in: cardSpace)
-                    .rotationEffect(.degrees(slot.angle), anchor: .bottom)
-                    .offset(y: Self.lift(card, selected: selectedPass))
                     .modifier(StartPulse(active: pulseTwo && card == .twoOfClubs, width: width))
+                    // Turned about its center, which `center(of:)` has already moved to where tilting about
+                    // the bottom edge puts it: the frame stays on the card, for the flight to the trick too.
+                    .rotationEffect(.degrees(slot.angle))
+                    .matchedGeometryEffect(id: card, in: cardSpace)
+                    .offset(y: Self.lift(card, selected: selectedPass))
                     .onTapGesture { tap(card) }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("hand.\(card.testID)")
@@ -355,7 +478,7 @@ struct HandView: View {
                     .accessibilityAddTraits(.isButton)
                     // Cards overlap: point VoiceOver (and UI tests) at the part of each card you can see.
                     .accessibilityActivationPoint(UnitPoint(x: fan.visiblePoint(of: index).x, y: fan.visiblePoint(of: index).y))
-                    .position(x: slot.x, y: fan.cardHeight / 2 + slot.y + Self.topRoom)
+                    .position(x: center.x, y: center.y + Self.topRoom)
                     .transition(.asymmetric(
                         insertion: AnyTransition.offset(entryOffset).combined(with: .opacity)
                             .animation(.smooth(duration: 0.4).delay(Double(index) * 0.03)),
@@ -387,7 +510,8 @@ struct HandView: View {
     }
 }
 
-/// Bobs and glows the 2♣ so it's obvious you start the game.
+/// Bobs and glows the 2♣ so it's obvious you start the game. Applied to the card before it tilts in the
+/// fan, so the outline stays on the card and it bobs along its own tilt.
 struct StartPulse: ViewModifier {
     let active: Bool
     let width: CGFloat
@@ -453,7 +577,7 @@ struct HaulChips: View {
     }
 }
 
-/// Your own score and what you've taken this hand, just above your cards.
+/// What you've taken this hand, just above your cards (scores are on the scoreboard).
 struct YouStrip: View {
     let game: GameController
 
@@ -466,9 +590,6 @@ struct YouStrip: View {
                 .background(Theme.red.gradient, in: Circle())
             Text("You")
                 .font(.rounded(14, .bold))
-            Text(points(game.state.scores[GameController.you]))
-                .font(.rounded(12, .medium))
-                .opacity(0.75)
             Spacer()
             if haul.isEmpty {
                 Text("No points this hand")
@@ -485,33 +606,50 @@ struct YouStrip: View {
 
 // MARK: - Passing flight
 
-/// Your passed cards: they lift out of your hand as a small fan, then fly to the receiver's seat.
+/// Your passed cards: they leave your hand from exactly where they sat (raised, at their tilt in the
+/// fan), then fly to the receiver's seat.
 struct PassFlightView: View {
     let game: GameController
+    /// Where the hand is, in the table's coordinate space ("table").
+    var handFrame: CGRect = .zero
 
     var body: some View {
         // Read state outside the GeometryReader so changes always redraw.
         let launched = game.outgoingLaunched
         let target = game.outgoingTarget
         let outgoing = game.outgoingCards
+        // Until the exchange is applied, the engine's hand is still the full hand the cards left.
+        let hand = game.state.hands[GameController.you]
         GeometryReader { geo in
-            // The passed cards lift out of the hand at its size, from about where the hand sits.
-            let width = FanLayout.cardWidth(forContainer: geo.size.width)
-            let start = CGPoint(x: geo.size.width / 2, y: geo.size.height - width * 1.42 * 0.75)
+            let origin = geo.frame(in: .named(TableView.space)).origin
+            let width = FanLayout.cardWidth(forContainer: handFrame.width > 0 ? handFrame.width : geo.size.width)
             let end = seatPoint(target, in: geo.size)
             ForEach(Array(outgoing.enumerated()), id: \.element) { index, card in
                 let spread = CGFloat(index - 1)
+                let start = Self.start(of: card, in: hand, handFrame: handFrame, origin: origin)
+                    ?? (point: CGPoint(x: geo.size.width / 2 + spread * width * 0.75,
+                                       y: geo.size.height - width * 1.42 * 0.75 + abs(spread) * 8),
+                        angle: Double(spread) * 9)
                 CardView(card: card, width: width)
-                    .rotationEffect(.degrees(Double(spread) * (launched ? 6 : 9)))
+                    .rotationEffect(.degrees(launched ? Double(spread) * 6 : start.angle))
                     .scaleEffect(launched ? 0.45 : 1)
                     .opacity(launched ? 0.85 : 1)
-                    .position(launched
-                              ? CGPoint(x: end.x + spread * 8, y: end.y)
-                              : CGPoint(x: start.x + spread * width * 0.75, y: start.y + abs(spread) * 8))
+                    .position(launched ? CGPoint(x: end.x + spread * 8, y: end.y) : start.point)
                     .transition(.opacity)
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// Where a card you're passing sits in your hand (raised, as a selected card is), in this view's
+    /// coordinates, and its tilt. Nil when the hand hasn't been measured yet.
+    static func start(of card: Card, in hand: [Card], handFrame: CGRect, origin: CGPoint) -> (point: CGPoint, angle: Double)? {
+        guard handFrame.width > 0, let index = hand.firstIndex(of: card) else { return nil }
+        let fan = FanLayout(count: hand.count, containerWidth: handFrame.width)
+        let center = fan.center(of: index)
+        let point = CGPoint(x: handFrame.minX - origin.x + center.x,
+                            y: handFrame.minY - origin.y + HandView.topRoom + center.y + HandView.lift(card, selected: [card]))
+        return (point, fan.slots[index].angle)
     }
 
     /// Approximate centre of each opponent's avatar in table coordinates.
