@@ -2,15 +2,15 @@ import Foundation
 import Testing
 @testable import HeartsEngine
 
-/// Reports #7–#12 (GitHub issues), replayed from their saved positions in HintReports/.
+/// Reports #7–#12 (GitHub issues), replayed from their positions (embedded in ReportedPositions.swift).
 @Suite("Reported hints #7–#12")
 struct ReportedHintTests {
     private let search = SearchBot(minSamples: 160, maxSamples: 160, timeBudget: nil)
 
     private func report(_ issue: Int) throws -> HintReport {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appending(path: "HintReports/issue-\(issue).md")
-        return try #require(HintReportTests.report(fromIssueBody: String(contentsOf: url, encoding: .utf8)))
+        let base64 = try #require(ReportedPositions.base64[issue])
+        let data = try #require(Data(base64Encoded: base64))
+        return try JSONDecoder().decode(HintReport.self, from: data)
     }
 
     private func hint(_ issue: Int, seed: UInt64 = 1) throws -> Hint {
