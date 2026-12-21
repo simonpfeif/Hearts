@@ -1,7 +1,7 @@
 import SwiftUI
 import HeartsEngine
 
-/// Full-screen celebrations for the two big moments of a hand. Purely visual: taps pass through.
+/// Full-screen celebrations for the big moments: the Q♠, hearts breaking, and the game ending. Purely visual: taps pass through.
 struct MomentView: View {
     let moment: GameController.Moment
     let players: [PlayerInfo]
@@ -14,6 +14,9 @@ struct MomentView: View {
                             + (breaksHearts ? " · hearts can be led now" : ""))
             case let .heartsBroken(seat):
                 HeartsBrokenMoment(subtitle: subtitle(for: seat, verb: "played the first heart"))
+            case let .gameOver(winners):
+                GameOverMoment(youWon: winners.contains(GameController.you),
+                               subtitle: Self.winnerText(winners, players: players))
             }
         }
         .id(moment.id) // a new moment restarts its animation
@@ -25,6 +28,83 @@ struct MomentView: View {
 
     private func subtitle(for seat: Int, verb: String) -> String {
         "\(players[seat].name) \(verb)"
+    }
+
+    /// "You win!", "Leo wins", "You and Leo share the win", "Leo and Kai share the win".
+    static func winnerText(_ winners: [Int], players: [PlayerInfo]) -> String {
+        let ordered = winners.sorted()
+        if ordered == [GameController.you] { return "You win!" }
+        let names = ordered.map { players[$0].name }
+        if names.count == 1 { return "\(names[0]) wins" }
+        let list = names.dropLast().joined(separator: ", ") + " and " + names.last!
+        return "\(list) share the win"
+    }
+}
+
+// MARK: - Game over
+
+/// The end of the game: a trophy (or a fanned hand of cards, when someone else won) lands in a
+/// burst of stars and confetti hearts.
+private struct GameOverMoment: View {
+    let youWon: Bool
+    let subtitle: String
+    @State private var popped = false
+    @State private var burst = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            RadialGradient(colors: [Theme.ink.opacity(0.75), .black.opacity(0.25)],
+                           center: .center, startRadius: 40, endRadius: 460)
+                .ignoresSafeArea()
+
+            if !reduceMotion {
+                Circle()
+                    .stroke(Theme.gold, lineWidth: 8)
+                    .frame(width: 160, height: 160)
+                    .scaleEffect(burst ? 3.4 : 0.5)
+                    .opacity(burst ? 0 : 0.9)
+                Shards(symbol: "star.fill", color: Theme.gold, count: 16, distance: 210, burst: burst)
+                Shards(symbol: "heart.fill", color: Theme.red, count: 10, distance: 150, burst: burst)
+            }
+
+            VStack(spacing: 18) {
+                Group {
+                    if youWon {
+                        Text("🏆").font(.system(size: 110))
+                    } else {
+                        HStack(spacing: -26) {
+                            CardView(card: Card(.ace, .hearts), width: 74).rotationEffect(.degrees(-14))
+                            CardView(card: .queenOfSpades, width: 74).offset(y: -10)
+                            CardView(card: Card(.king, .hearts), width: 74).rotationEffect(.degrees(14))
+                        }
+                    }
+                }
+                .shadow(color: Theme.gold.opacity(popped ? 0.8 : 0), radius: 24)
+                .keyframeAnimator(initialValue: Pose(), trigger: popped) { view, pose in
+                    view
+                        .scaleEffect(pose.scale)
+                        .rotationEffect(.degrees(pose.angle * 0.5))
+                } keyframes: { _ in
+                    KeyframeTrack(\.scale) {
+                        CubicKeyframe(0.2, duration: 0.01)
+                        SpringKeyframe(1.2, duration: 0.3, spring: .snappy)
+                        SpringKeyframe(1.0, duration: 0.4, spring: .bouncy)
+                    }
+                    KeyframeTrack(\.angle) {
+                        CubicKeyframe(-24, duration: 0.01)
+                        CubicKeyframe(9, duration: 0.25)
+                        CubicKeyframe(-4, duration: 0.18)
+                        CubicKeyframe(0, duration: 0.2)
+                    }
+                }
+                MomentTitle(title: "Game over!", subtitle: subtitle, shown: popped)
+            }
+        }
+        .onAppear {
+            popped = true
+            withAnimation(.easeOut(duration: 1.1)) { burst = true }
+        }
     }
 }
 

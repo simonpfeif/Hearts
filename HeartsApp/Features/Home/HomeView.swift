@@ -8,6 +8,7 @@ struct HomeView: View {
     var onContinue: () -> Void
     @State private var showSettings = false
     @State private var showPractice = false
+    @State private var showGuide = false
     @State private var bounce = false
 
     var body: some View {
@@ -33,10 +34,22 @@ struct HomeView: View {
                 logo
                 Spacer()
 
-                LeagueCard(progress: progress)
-                    .padding(.horizontal, 24)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("home.league")
+                // Tap your league for what LP and XP mean.
+                Button { showGuide = true } label: {
+                    LeagueCard(progress: progress)
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: "info.circle")
+                                .font(.rounded(13, .bold))
+                                .foregroundStyle(.white.opacity(0.6))
+                                .padding(8)
+                        }
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 24)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Explains leagues, LP and XP")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("home.league")
 
                 VStack(spacing: 12) {
                     if canContinue {
@@ -71,6 +84,9 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .fullScreenCover(isPresented: $showGuide) {
+            ProgressGuideView(progress: progress) { showGuide = false }
+        }
         // The game's own picker, not a system menu.
         .overlay {
             if showPractice {

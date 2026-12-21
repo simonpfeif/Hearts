@@ -71,7 +71,9 @@ struct GameControllerTests {
         #expect(game.recentlyReceived.count == 3)
         #expect(game.recentlyReceived.isSubset(of: Set(game.myHand)))
         #expect(game.handOverride == nil)
-        #expect(game.outgoingCards.isEmpty)
+        #expect(game.passFlight == nil && game.cardsInFlight.isEmpty && game.cardsArriving.isEmpty)
+        // Everyone's cards gathered in the middle before going to their receivers.
+        #expect(game.passFlightLog == [.lifted, .gathered, .dealt])
         #expect(game.passBanner == nil)
         #expect(!game.isBusy)
     }

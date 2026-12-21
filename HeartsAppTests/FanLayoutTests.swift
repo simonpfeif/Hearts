@@ -128,4 +128,67 @@ import Testing
         #expect(PassFlightView.start(of: hand[0], in: hand, handFrame: .zero, origin: .zero) == nil, "not measured yet")
         #expect(PassFlightView.start(of: hand[0], in: [], handFrame: handFrame, origin: .zero) == nil)
     }
+    /// The pass on screen: all four players' cards gather face down in the middle, then go to their
+    /// receivers. You only ever see the faces of your own cards and the ones passed to you.
+    @MainActor @Test func everyonesPassGathersInTheMiddleThenGoesToItsReceiver() throws {
+        var state = GameState(seed: 4)
+        let mine = Array(state.hands[0].prefix(3))
+        var flight = PassFlight(direction: state.passDirection, yours: mine)
+        let size = CGSize(width: 402, height: 800)
+        let handFrame = CGRect(x: 0, y: 600, width: 402, height: 160)
+        let width = FanLayout.cardWidth(forContainer: 402)
+        func spot(_ piece: PassFlightView.Piece, hand: [Card]) -> PassFlightView.Spot {
+            PassFlightView.spot(of: piece, in: flight, hand: hand, size: size, handFrame: handFrame, origin: .zero, cardWidth: width)
+        }
+
+        var pieces = PassFlightView.pieces(of: flight)
+        #expect(pieces.count == 12 && Set(pieces.map(\.slot)).count == 12)
+        #expect(pieces.filter { $0.giver == 0 }.map(\.card) == mine)
+        #expect(pieces.filter { $0.giver != 0 }.allSatisfy { $0.card == nil }, "the others' cards stay hidden")
+
+        // Lifted: yours raised in your hand, face up; the others' not shown yet.
+        let before = state.hands[0]
+        let first = try #require(pieces.first)
+        #expect(spot(first, hand: before).point == PassFlightView.start(of: mine[0], in: before, handFrame: handFrame, origin: .zero)!.point)
+        #expect(!spot(first, hand: before).faceDown)
+        #expect(pieces.filter { $0.giver != 0 }.allSatisfy { spot($0, hand: before).opacity == 0 })
+
+        // Gathered: four face-down piles in the middle, each on its giver's side.
+        flight.stage = .gathered
+        let center = PassFlightView.center(in: size)
+        for piece in pieces {
+            let s = spot(piece, hand: before)
+            #expect(s.faceDown && s.opacity == 1)
+            let seat = PassFlightView.seatPoint(piece.giver, in: size, handFrame: handFrame)
+            let towardSeat = (s.point.x - center.x) * (seat.x - center.x) + (s.point.y - center.y) * (seat.y - center.y)
+            #expect(towardSeat > 0, "giver \(piece.giver)'s pile sits on their side of the middle")
+        }
+        let piles = (0..<4).map { PassFlightView.pilePoint(of: $0, in: size, cardWidth: width) }
+        #expect(Set(piles.map { "\($0.x),\($0.y)" }).count == 4)
+
+        // Dealt: the exchange is applied; the cards passed to you land, face up, over their places in the hand.
+        for seat in 1..<4 { try state.apply(.pass(seat: seat, cards: Array(state.hands[seat].prefix(3)))) }
+        try state.apply(.pass(seat: 0, cards: mine))
+        flight.incoming = state.received[0]
+        flight.stage = .dealt
+        pieces = PassFlightView.pieces(of: flight)
+        let after = state.hands[0]
+        let giverToYou = (1..<4).first { flight.direction.target(from: $0) == 0 }!
+        let toYou = pieces.filter { $0.giver == giverToYou }
+        #expect(toYou.map(\.card) == state.received[0].map(Optional.some))
+        for piece in toYou {
+            let s = spot(piece, hand: after)
+            // Raised over its place, as the hand shows a just-arrived card before it settles.
+            let slot = PassFlightView.start(of: piece.card!, in: after, handFrame: handFrame, origin: .zero)!
+            let resting = PassFlightView.start(of: piece.card!, in: after, handFrame: handFrame, origin: .zero, raised: false)!
+            #expect(slot.point.x == resting.point.x && slot.point.y == resting.point.y + HandView.lift(piece.card!, selected: [piece.card!]))
+            #expect(s.point == slot.point && s.angle == slot.angle && s.scale == 1 && !s.faceDown && s.opacity == 1)
+        }
+        // Everyone else's pile reaches its receiver's seat, still face down, and fades into it.
+        for piece in pieces where piece.giver != giverToYou {
+            let s = spot(piece, hand: after)
+            let seat = PassFlightView.seatPoint(flight.direction.target(from: piece.giver), in: size, handFrame: handFrame)
+            #expect(s.faceDown && s.opacity == 0 && abs(s.point.y - seat.y) < 1 && abs(s.point.x - seat.x) <= 8)
+        }
+    }
 }

@@ -94,17 +94,23 @@ extension Suit {
     }
 }
 
+/// The back of a card, in your chosen card back (or `style`, a card back id, for previews).
 struct CardBackView: View {
     var width: CGFloat = 40
+    var style: String?
+    /// Colors only, no symbol (a locked look's preview).
+    var plain = false
 
     var body: some View {
+        let look = CardBackStyle.of(style ?? Appearance.shared.cardBack)
         RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
-            .fill(LinearGradient(colors: [Theme.red, Color(red: 0.75, green: 0.15, blue: 0.45)],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+            .fill(LinearGradient(colors: look.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay {
-                Image(systemName: "heart.fill")
-                    .font(.system(size: width * 0.34))
-                    .foregroundStyle(.white.opacity(0.9))
+                if !plain {
+                    Image(systemName: look.symbol)
+                        .font(.system(size: width * 0.34))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: width * 0.12, style: .continuous)

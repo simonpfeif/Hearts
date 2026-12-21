@@ -104,10 +104,15 @@ struct TableView: View {
                     .accessibilityIdentifier("table.toast")
             }
 
-            if game.showHandSummary, let result = game.lastHandResult {
+            if game.showHandSummary, game.state.phase == .gameOver {
+                // The end of the game gets its own page.
+                GameResultsView(game: game, onExit: onExit, onPlayAgain: onPlayAgain)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(2)
+            } else if game.showHandSummary, let result = game.lastHandResult {
                 Color.black.opacity(0.35).ignoresSafeArea()
                     .transition(.opacity)
-                HandSummaryView(game: game, result: result, onExit: onExit, onPlayAgain: onPlayAgain)
+                HandSummaryView(game: game, result: result)
                     .padding(24)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
@@ -443,6 +448,8 @@ struct HandView: View {
         let entryOffset = game.handEntryOffset
         let isMyTurn = game.isMyTurn
         let legal = game.legalCards
+        let inFlight = game.cardsInFlight
+        let raised = selectedPass.union(game.cardsArriving)
 
         let fan = FanLayout(count: cards.count, containerWidth: containerWidth)
         let width = fan.cardWidth
@@ -467,7 +474,7 @@ struct HandView: View {
                     // the bottom edge puts it: the frame stays on the card, for the flight to the trick too.
                     .rotationEffect(.degrees(slot.angle))
                     .matchedGeometryEffect(id: card, in: cardSpace)
-                    .offset(y: Self.lift(card, selected: selectedPass))
+                    .offset(y: Self.lift(card, selected: raised))
                     .onTapGesture { tap(card) }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("hand.\(card.testID)")
@@ -479,6 +486,9 @@ struct HandView: View {
                     // Cards overlap: point VoiceOver (and UI tests) at the part of each card you can see.
                     .accessibilityActivationPoint(UnitPoint(x: fan.visiblePoint(of: index).x, y: fan.visiblePoint(of: index).y))
                     .position(x: center.x, y: center.y + Self.topRoom)
+                    // Passed to you and still flying in (PassFlightView draws it): its place waits, empty.
+                    .opacity(inFlight.contains(card) ? 0 : 1)
+                    .allowsHitTesting(!inFlight.contains(card))
                     .transition(.asymmetric(
                         insertion: AnyTransition.offset(entryOffset).combined(with: .opacity)
                             .animation(.smooth(duration: 0.4).delay(Double(index) * 0.03)),
@@ -606,8 +616,9 @@ struct YouStrip: View {
 
 // MARK: - Passing flight
 
-/// Your passed cards: they leave your hand from exactly where they sat (raised, at their tilt in the
-/// fan), then fly to the receiver's seat.
+/// The pass: your three cards leave your hand from exactly where they sat (raised, at their tilt) and
+/// the others' leave their seats; all gather face down in the middle, then each pile goes to its
+/// receiver. The pile for you lands on the places the new cards take in your hand, turning face up.
 struct PassFlightView: View {
     let game: GameController
     /// Where the hand is, in the table's coordinate space ("table").
@@ -615,50 +626,165 @@ struct PassFlightView: View {
 
     var body: some View {
         // Read state outside the GeometryReader so changes always redraw.
-        let launched = game.outgoingLaunched
-        let target = game.outgoingTarget
-        let outgoing = game.outgoingCards
-        // Until the exchange is applied, the engine's hand is still the full hand the cards left.
+        let flight = game.passFlight
+        // Until the exchange is applied this is the hand your cards left; after it, the hand they land in.
         let hand = game.state.hands[GameController.you]
         GeometryReader { geo in
-            let origin = geo.frame(in: .named(TableView.space)).origin
-            let width = FanLayout.cardWidth(forContainer: handFrame.width > 0 ? handFrame.width : geo.size.width)
-            let end = seatPoint(target, in: geo.size)
-            ForEach(Array(outgoing.enumerated()), id: \.element) { index, card in
-                let spread = CGFloat(index - 1)
-                let start = Self.start(of: card, in: hand, handFrame: handFrame, origin: origin)
-                    ?? (point: CGPoint(x: geo.size.width / 2 + spread * width * 0.75,
-                                       y: geo.size.height - width * 1.42 * 0.75 + abs(spread) * 8),
-                        angle: Double(spread) * 9)
-                CardView(card: card, width: width)
-                    .rotationEffect(.degrees(launched ? Double(spread) * 6 : start.angle))
-                    .scaleEffect(launched ? 0.45 : 1)
-                    .opacity(launched ? 0.85 : 1)
-                    .position(launched ? CGPoint(x: end.x + spread * 8, y: end.y) : start.point)
-                    .transition(.opacity)
+            if let flight {
+                let origin = geo.frame(in: .named(TableView.space)).origin
+                let width = FanLayout.cardWidth(forContainer: handFrame.width > 0 ? handFrame.width : geo.size.width)
+                ForEach(Self.pieces(of: flight), id: \.slot) { piece in
+                    let spot = Self.spot(of: piece, in: flight, hand: hand, size: geo.size,
+                                         handFrame: handFrame, origin: origin, cardWidth: width)
+                    FlippingCard(front: piece.card, width: width, faceDown: spot.faceDown ? 1 : 0)
+                        .scaleEffect(spot.scale)
+                        .rotationEffect(.degrees(spot.angle))
+                        .opacity(spot.opacity)
+                        .position(spot.point)
+                        .animation(Self.animation(for: flight.stage, slot: piece.slot), value: flight.stage)
+                }
             }
         }
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
-    /// Where a card you're passing sits in your hand (raised, as a selected card is), in this view's
-    /// coordinates, and its tilt. Nil when the hand hasn't been measured yet.
-    static func start(of card: Card, in hand: [Card], handFrame: CGRect, origin: CGPoint) -> (point: CGPoint, angle: Double)? {
+    /// One card in flight: the `index`th of the three that `giver` passes. `card` is its face when
+    /// it's one you can see (yours, or one passed to you once it's dealt).
+    struct Piece: Hashable {
+        let giver: Int
+        let index: Int
+        let card: Card?
+        /// Stays the same when a face-down card is revealed, so it animates instead of being replaced.
+        var slot: Int { giver * GameState.passCount + index }
+    }
+
+    static func pieces(of flight: PassFlight) -> [Piece] {
+        (0..<4).flatMap { giver in
+            (0..<GameState.passCount).map { index in
+                let card: Card? = if giver == GameController.you {
+                    flight.yours[index]
+                } else if flight.direction.target(from: giver) == GameController.you, index < flight.incoming.count {
+                    flight.incoming[index]
+                } else {
+                    nil
+                }
+                return Piece(giver: giver, index: index, card: card)
+            }
+        }
+    }
+
+    struct Spot: Equatable {
+        var point: CGPoint
+        var angle: Double
+        var scale: CGFloat
+        var opacity: Double
+        var faceDown: Bool
+    }
+
+    /// Where a piece is drawn at the flight's current stage.
+    static func spot(of piece: Piece, in flight: PassFlight, hand: [Card], size: CGSize,
+                     handFrame: CGRect, origin: CGPoint, cardWidth: CGFloat) -> Spot {
+        let spread = CGFloat(piece.index - 1)
+        let receiver = flight.direction.target(from: piece.giver)
+        switch flight.stage {
+        case .lifted:
+            if piece.giver == GameController.you, let card = piece.card,
+               let start = start(of: card, in: hand, handFrame: handFrame, origin: origin) {
+                return Spot(point: start.point, angle: start.angle, scale: 1, opacity: 1, faceDown: false)
+            }
+            let seat = seatPoint(piece.giver, in: size, handFrame: handFrame, origin: origin)
+            return Spot(point: seat, angle: Double(spread) * 6, scale: 0.45, opacity: piece.giver == GameController.you ? 1 : 0,
+                        faceDown: piece.giver != GameController.you)
+        case .gathered:
+            let pile = pilePoint(of: piece.giver, in: size, cardWidth: cardWidth)
+            return Spot(point: CGPoint(x: pile.x + spread * cardWidth * 0.12, y: pile.y),
+                        angle: Double(spread) * 7, scale: 0.6, opacity: 1, faceDown: true)
+        case .dealt:
+            // Raised over its place, where the hand takes it over (see GameController.cardsArriving).
+            if receiver == GameController.you, let card = piece.card,
+               let landing = start(of: card, in: hand, handFrame: handFrame, origin: origin) {
+                return Spot(point: landing.point, angle: landing.angle, scale: 1, opacity: 1, faceDown: false)
+            }
+            let seat = seatPoint(receiver, in: size, handFrame: handFrame, origin: origin)
+            return Spot(point: CGPoint(x: seat.x + spread * 8, y: seat.y), angle: Double(spread) * 6,
+                        scale: 0.45, opacity: 0.0, faceDown: true)
+        }
+    }
+
+    /// Each card moves a beat after the one before, smoothly, so the piles ripple in and out.
+    static func animation(for stage: PassFlight.Stage, slot: Int) -> Animation? {
+        let duration: Double = switch stage {
+        case .lifted: 0
+        case .gathered: GameController.passGather
+        case .dealt: GameController.passDeal
+        }
+        guard duration > 0 else { return nil }
+        return .smooth(duration: duration, extraBounce: 0.05).delay(Double(slot) * GameController.passStagger)
+    }
+
+    /// The middle of the table, where the piles gather.
+    static func center(in size: CGSize) -> CGPoint { CGPoint(x: size.width / 2, y: size.height * 0.40) }
+
+    /// A giver's pile in the middle: nudged from the centre toward their seat, so the four don't overlap.
+    static func pilePoint(of giver: Int, in size: CGSize, cardWidth: CGFloat) -> CGPoint {
+        let c = center(in: size)
+        let gap = cardWidth * 0.62
+        return switch giver {
+        case 0: CGPoint(x: c.x, y: c.y + gap)
+        case 1: CGPoint(x: c.x - gap * 1.25, y: c.y)
+        case 2: CGPoint(x: c.x, y: c.y - gap)
+        default: CGPoint(x: c.x + gap * 1.25, y: c.y)
+        }
+    }
+
+    /// Where a card sits in your hand (raised, as a selected card is, unless `raised` is false), in this
+    /// view's coordinates, and its tilt. Nil when the hand hasn't been measured yet.
+    static func start(of card: Card, in hand: [Card], handFrame: CGRect, origin: CGPoint,
+                      raised: Bool = true) -> (point: CGPoint, angle: Double)? {
         guard handFrame.width > 0, let index = hand.firstIndex(of: card) else { return nil }
         let fan = FanLayout(count: hand.count, containerWidth: handFrame.width)
         let center = fan.center(of: index)
+        let lift = raised ? HandView.lift(card, selected: [card]) : 0
         let point = CGPoint(x: handFrame.minX - origin.x + center.x,
-                            y: handFrame.minY - origin.y + HandView.topRoom + center.y + HandView.lift(card, selected: [card]))
+                            y: handFrame.minY - origin.y + HandView.topRoom + center.y + lift)
         return (point, fan.slots[index].angle)
     }
 
-    /// Approximate centre of each opponent's avatar in table coordinates.
-    private func seatPoint(_ seat: Int, in size: CGSize) -> CGPoint {
+    /// Approximate centre of each player's spot: the opponents' avatars, and your hand.
+    static func seatPoint(_ seat: Int, in size: CGSize, handFrame: CGRect = .zero, origin: CGPoint = .zero) -> CGPoint {
         switch seat {
+        case 0: handFrame.width > 0 ? CGPoint(x: handFrame.midX - origin.x, y: handFrame.midY - origin.y)
+                                    : CGPoint(x: size.width / 2, y: size.height * 0.85)
         case 1: CGPoint(x: 46, y: size.height * 0.38)
         case 2: CGPoint(x: size.width / 2, y: size.height * 0.15)
         default: CGPoint(x: size.width - 46, y: size.height * 0.38)
         }
+    }
+}
+
+/// A card that turns over: `faceDown` animates from 0 (face up) to 1 (face down), squeezing the card
+/// to an edge and swapping its face halfway. Without a `front` it's always a card back.
+struct FlippingCard: View, Animatable {
+    let front: Card?
+    let width: CGFloat
+    var faceDown: Double
+
+    nonisolated var animatableData: Double {
+        get { faceDown }
+        set { faceDown = newValue }
+    }
+
+    var body: some View {
+        let showBack = front == nil || faceDown >= 0.5
+        Group {
+            if showBack {
+                CardBackView(width: width)
+            } else if let front {
+                CardView(card: front, width: width)
+            }
+        }
+        .scaleEffect(x: max(0.02, abs(cos(faceDown * .pi))), y: 1)
     }
 }
 

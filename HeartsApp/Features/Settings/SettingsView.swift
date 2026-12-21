@@ -18,6 +18,8 @@ struct SettingsView: View {
     private let deckStyle = DeckStyle.shared
     /// Opened from the table: rule changes wait for the next game, so say so.
     var inGame = false
+    /// Your level, which decides the looks you can pick.
+    var level: Int = ProgressStore.live.load().level
     @AppStorage(Haptics.everyCardKey) private var buzzEveryCard = false
 
     var body: some View {
@@ -35,6 +37,10 @@ struct SettingsView: View {
                             SwitchRow(title: "Four-color deck", subtitle: "♣ green and ♦ blue, so suits are easy to tell apart",
                                       subtitleAlwaysFourColor: true,
                                       isOn: Binding(get: { deckStyle.fourColor }, set: { deckStyle.fourColor = $0 }))
+                        }
+                        SettingsCard("Look", footer: "Level up to unlock more. Every ranked game earns XP.") {
+                            LookPicker(kind: .cardBack, level: level)
+                            LookPicker(kind: .table, level: level)
                         }
                         SettingsCard("Gameplay") {
                             ChoiceRow(title: "CPU speed", options: [(0.7, "Relaxed"), (1.0, "Normal"), (1.8, "Fast")],
@@ -88,6 +94,66 @@ struct SettingsView: View {
         .padding(.horizontal, 20)
         .padding(.top, 22)
         .padding(.bottom, 12)
+    }
+}
+
+/// A row of looks of one kind: tap an unlocked one to use it; locked ones show the level that unlocks them.
+struct LookPicker: View {
+    let kind: RewardKind
+    let level: Int
+    private let appearance = Appearance.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(kind == .cardBack ? "Card back" : "Table")
+                .font(.rounded(16, .semibold))
+                .foregroundStyle(Theme.ink)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Rewards.of(kind)) { reward in
+                        swatch(reward)
+                    }
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 2)
+            }
+        }
+    }
+
+    private func swatch(_ reward: Reward) -> some View {
+        let unlocked = reward.isUnlocked(atLevel: level)
+        let chosen = appearance.isSelected(reward)
+        return Button { withAnimation(Theme.snappy) { appearance.select(reward, level: level) } } label: {
+            VStack(spacing: 4) {
+                RewardPreview(reward: reward, size: 52, plain: !unlocked)
+                    .saturation(unlocked ? 1 : 0.1)
+                    .opacity(unlocked ? 1 : 0.5)
+                    .overlay {
+                        if !unlocked {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .shadow(radius: 2)
+                        }
+                    }
+                    .padding(4)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(chosen ? Theme.red : .clear, lineWidth: 3)
+                    }
+                Text(unlocked ? reward.name : "Lv \(reward.level)")
+                    .font(.rounded(11, .bold))
+                    .foregroundStyle(chosen ? Theme.red : Theme.ink.opacity(unlocked ? 0.7 : 0.45))
+                    .lineLimit(1)
+            }
+            .frame(width: 66)
+        }
+        .buttonStyle(.plain)
+        .disabled(!unlocked)
+        .accessibilityLabel("\(reward.name) \(kind.displayName.lowercased())")
+        .accessibilityValue(!unlocked ? "Locked, level \(reward.level)" : chosen ? "In use" : "Unlocked")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("look.\(reward.id)")
     }
 }
 

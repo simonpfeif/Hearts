@@ -101,6 +101,13 @@ struct RootView: View {
             // -autostart: jump into a game. -autopilot: a CPU plays your seat. -autopass: a CPU only passes for you.
             // -deal2c: deal you the 2♣. -continue: resume the saved game.
             let args = ProcessInfo.processInfo.arguments
+            // -progress gold,2,80,7: start at Gold II with 80 LP, level 7 (screenshots and UI tests).
+            if let spec = AppEnvironment.value(after: "-progress")?.split(separator: ","), spec.count == 4,
+               let league = League.allCases.first(where: { $0.displayName.lowercased() == spec[0] }),
+               let division = Int(spec[1]), let lp = Int(spec[2]), let level = Int(spec[3]) {
+                progress.debugSet(rank: LeagueRank(league, division), lp: lp, level: level)
+                ProgressStore.live.save(progress)
+            }
             if args.contains("-continue") { continueGame(); return }
             guard args.contains("-autostart") || args.contains("-autopilot") || args.contains("-autopass") else { return }
             var seed = UInt64.random(in: 0...UInt64.max)
@@ -183,9 +190,10 @@ struct RootView: View {
 
     private func show(_ controller: GameController) {
         controller.onGameFinished = { state in
+            let before = progress
             let update = progress.record(game: state)
             ProgressStore.live.save(progress)
-            return update
+            return FinishedGame(update: update, before: before, after: progress)
         }
         withAnimation(Theme.bouncy) { game = controller }
     }

@@ -79,7 +79,7 @@ struct ScoreboardView: View {
         .accessibilityIdentifier("scoreboard")
     }
 
-    /// Hand by hand: a column per player (in seat order), a row per finished hand.
+    /// Hand by hand, or a note until the first hand is done.
     @ViewBuilder private var history: some View {
         if state.handHistory.isEmpty {
             Text("Scores for each hand show here once the first hand is done.")
@@ -89,13 +89,30 @@ struct ScoreboardView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("scoreboard.empty")
         } else {
-            VStack(spacing: 6) {
-                Text("HAND BY HAND")
-                    .font(.rounded(12, .heavy))
-                    .tracking(0.8)
-                    .foregroundStyle(Theme.ink.opacity(0.5))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                header
+            HandHistoryGrid(players: players, history: state.handHistory)
+        }
+    }
+}
+
+/// Hand by hand: a column per player (in seat order), a row per finished hand, each cell colored like
+/// the scorecard. Shared by the scoreboard at the table and the results page after a game.
+struct HandHistoryGrid: View {
+    let players: [PlayerInfo]
+    let history: [HandResult]
+    /// Grows to fit every hand (on a page that scrolls itself) instead of scrolling inside.
+    var fitsAllRows = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text("HAND BY HAND")
+                .font(.rounded(12, .heavy))
+                .tracking(0.8)
+                .foregroundStyle(Theme.ink.opacity(0.5))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            header
+            if fitsAllRows {
+                rows
+            } else {
                 // Scrolls only once a long game no longer fits.
                 ViewThatFits(in: .vertical) {
                     rows
@@ -125,7 +142,7 @@ struct ScoreboardView: View {
 
     private var rows: some View {
         VStack(spacing: 4) {
-            ForEach(Array(state.handHistory.enumerated()), id: \.offset) { index, result in
+            ForEach(Array(history.enumerated()), id: \.offset) { index, result in
                 HStack(spacing: 4) {
                     Text(result.moonShooter != nil ? "\(index + 1) 🌙" : "\(index + 1)")
                         .font(.rounded(13, .bold))

@@ -56,7 +56,7 @@ public struct LeagueRank: Hashable, Codable, Sendable, Comparable, CustomStringC
     }
 
     /// Moving up from here into a new league requires a promotion series.
-    var needsSeriesToAdvance: Bool { division == 1 && league >= .platinum && league < .champion }
+    public var needsSeriesToAdvance: Bool { division == 1 && league >= .platinum && league < .champion }
 }
 
 public struct ProgressionConfig: Sendable {
@@ -276,11 +276,16 @@ public struct PlayerProgress: Hashable, Codable, Sendable {
         if new > bestRank { bestRank = new }
     }
 
-    /// Debug/test hook to jump to a rank.
-    public mutating func debugSet(rank: LeagueRank, lp: Int = 0) {
+    /// Debug/test hook to jump to a rank (and optionally a level).
+    public mutating func debugSet(rank: LeagueRank, lp: Int = 0, level: Int? = nil, xp: Int = 0) {
         self.rank = rank
         self.lp = lp
         series = nil
         shieldGames = 0
+        if rank > bestRank { bestRank = rank }
+        if let level {
+            self.level = max(1, level)
+            self.xp = xp
+        }
     }
 }

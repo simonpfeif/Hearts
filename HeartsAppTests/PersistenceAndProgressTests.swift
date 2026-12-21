@@ -135,7 +135,9 @@ struct PersistenceAndProgressTests {
         var progress = PlayerProgress()
         game.onGameFinished = { state in
             calls += 1
-            return progress.record(game: state)
+            let before = progress
+            let update = progress.record(game: state)
+            return FinishedGame(update: update, before: before, after: progress)
         }
         game.start()
         await game.settle()

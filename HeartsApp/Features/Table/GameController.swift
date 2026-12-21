@@ -32,9 +32,11 @@ final class GameController {
     let beginnerMistakeRate: Double?
     /// Ranked games count toward your league; practice games don't.
     let ranked: Bool
-    /// Called once when a game ends; returns the league/XP update to show.
-    var onGameFinished: ((GameState) -> ProgressUpdate?)?
-    private(set) var progressUpdate: ProgressUpdate?
+    /// Called once when a ranked game ends: records it and returns what changed, for the results page.
+    var onGameFinished: ((GameState) -> FinishedGame?)?
+    /// What the finished game did to your league and level (ranked games only).
+    private(set) var finishedGame: FinishedGame?
+    var progressUpdate: ProgressUpdate? { finishedGame?.update }
     private var rng: SeededRNG
 
     // UI state
@@ -49,11 +51,12 @@ final class GameController {
     private(set) var lastHandResult: HandResult?
     private(set) var toast: String?
 
-    /// A big moment shown full-screen: the Q♠ landing, or hearts breaking.
+    /// A big moment shown full-screen: the Q♠ landing, hearts breaking, or the game ending.
     struct Moment: Identifiable, Equatable {
         enum Kind: Equatable {
             case queen(playedBy: Int, breaksHearts: Bool)
             case heartsBroken(by: Int)
+            case gameOver(winners: [Int])
         }
         let id = UUID()
         let kind: Kind
@@ -75,14 +78,31 @@ final class GameController {
     /// Extra time the hand's last trick stays on the table, and the beat before the scorecard.
     static let lastTrickExtra = 0.9
     static let beforeSummary = 0.5
+    /// The end of a game: a still beat after the last hand, then "Game over!" for longer than a
+    /// hand's moments, before the results page.
+    static let beforeGameOver = 0.6
+    static let gameOverDuration = 2.4
+    // The pass: slower and softer than a card play, so you can follow every pile.
+    static let passGather = 0.75
+    static let passHold = 0.45
+    static let passDeal = 0.8
+    /// Each card of a pile leaves a beat after the one before.
+    static let passStagger = 0.05
 
     // Pass animation
     /// While set, the hand shows these cards instead of the engine's hand (mid-pass).
     private(set) var handOverride: [Card]?
-    /// Cards you passed, drawn flying from your hand to `outgoingTarget`.
-    private(set) var outgoingCards: [Card] = []
-    private(set) var outgoingTarget = 1
-    private(set) var outgoingLaunched = false
+    /// The pass on screen: everyone's three cards gather face down in the middle, then go to their
+    /// receivers; yours fly into your hand and turn face up (drawn by PassFlightView).
+    private(set) var passFlight: PassFlight?
+    /// Cards you've been passed that are still flying in: their places in the hand are kept, but empty.
+    private(set) var cardsInFlight: Set<Card> = []
+    /// Cards just passed to you, landed raised over their places; they settle into the hand.
+    private(set) var cardsArriving: Set<Card> = []
+    #if DEBUG
+    /// Each stage the pass went through (for tests).
+    private(set) var passFlightLog: [PassFlight.Stage] = []
+    #endif
     /// Where new cards in your hand fly in from.
     private(set) var handEntryOffset = CGSize(width: 0, height: 160)
     /// Shown in the status line right after the exchange.
@@ -439,34 +459,58 @@ final class GameController {
         launch { await self.exchangePass(cards: cards, target: target, giver: giver, keep: keep) }
     }
 
+    private func setPassStage(_ stage: PassFlight.Stage) {
+        passFlight?.stage = stage
+        #if DEBUG
+        passFlightLog.append(stage)
+        #endif
+    }
+
     private func exchangePass(cards: [Card], target: Int, giver: Int, keep: [Card]) async {
         do {
-            // 1. Your three cards lift out of the hand and fly to the receiver.
-            outgoingTarget = target
-            outgoingLaunched = false
-            outgoingCards = cards.sorted()
-            withAnimation(.smooth(duration: 0.3)) {
+            // 1. Your three cards stay raised where they were, as the rest of the hand closes up.
+            passFlight = PassFlight(direction: state.passDirection, yours: cards.sorted())
+            #if DEBUG
+            passFlightLog = [.lifted]
+            #endif
+            withAnimation(.smooth(duration: 0.4)) {
                 handOverride = keep
                 selectedPass = []
             }
-            await pause(0.15) // a beat with the cards lifted
-            withAnimation(.smooth(duration: 0.55)) { outgoingLaunched = true }
-            await pause(0.6)
-            outgoingCards = []
-            outgoingLaunched = false
+            await pause(0.25)
 
-            // 2. The exchange happens; the new cards fly in from the giver.
-            handEntryOffset = Self.flightOffset(toward: giver)
+            // 2. Everyone's three cards gather face down in the middle of the table (PassFlightView
+            //    animates each card, a beat apart).
+            setPassStage(.gathered)
+            await pause(Self.passGather + Self.passStagger * 11 + Self.passHold)
+
+            // 3. The exchange: each pile goes to its receiver. Yours flies into your hand, turning face
+            //    up, while the hand opens gaps where the new cards land.
             passBanner = "\(players[giver].name) passed you 3 cards"
             _ = try? state.apply(.pass(seat: Self.you, cards: cards))
             persist()
-            await pause(0.02)
-            withAnimation(.smooth(duration: 0.5)) {
-                handOverride = nil
-                recentlyReceived = Set(state.received[Self.you])
+            let incoming = state.received[Self.you]
+            passFlight?.incoming = incoming
+            cardsInFlight = Set(incoming)
+            handEntryOffset = .zero
+            setPassStage(.dealt)
+            withAnimation(.smooth(duration: Self.passDeal)) { handOverride = nil }
+            await pause(Self.passDeal + Self.passStagger * 11 + 0.05)
+            // Landed raised over their places: the hand takes them over right there (so they tuck under
+            // their neighbours in the fan), then they settle down into place.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                passFlight = nil
+                cardsInFlight = []
+                cardsArriving = Set(incoming)
+            }
+            withAnimation(Theme.snappy) {
+                cardsArriving = []
+                recentlyReceived = Set(incoming)
             }
 
-            // 3. A moment to look at them before play starts.
+            // 4. A moment to look at them before play starts.
             await pause(1.3)
             handEntryOffset = CGSize(width: 0, height: 160)
             withAnimation(.easeOut(duration: 0.2)) {
@@ -666,7 +710,10 @@ final class GameController {
                 reviewFinishedHand()
                 if result.moonShooter != nil { buzz(.moon) }
             case .gameOver:
-                if ranked, autopilot == nil || autopilotRecordsProgress { progressUpdate = onGameFinished?(state) }
+                if ranked, autopilot == nil || autopilotRecordsProgress { finishedGame = onGameFinished?(state) }
+                // Everything holds a moment, then the game's end gets its own moment.
+                await pause(Self.beforeGameOver)
+                await show(.gameOver(winners: state.winners))
             default:
                 break
             }
@@ -676,16 +723,21 @@ final class GameController {
     /// Shows a big moment and holds the whole game while it plays (no CPU plays, no trick pickup),
     /// so it isn't lost under the next card and the trick is still there to read afterwards.
     private func show(_ kind: Moment.Kind) async {
+        let isGameOver = if case .gameOver = kind { true } else { false }
         // Let the card land in the trick first, so you see what was played.
-        await pause(Self.momentLead)
+        if !isGameOver { await pause(Self.momentLead) }
         let next = Moment(kind: kind)
         lastMoment = kind
         withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
             moment = next
             if case .queen = kind { shakes += 1 }
         }
-        if case .queen = kind { buzz(.queen) } else { buzz(.heartsBroken) }
-        await pause(Self.momentDuration)
+        switch kind {
+        case .queen: buzz(.queen)
+        case .heartsBroken: buzz(.heartsBroken)
+        case .gameOver: buzz(.gameOver)
+        }
+        await pause(isGameOver ? Self.gameOverDuration : Self.momentDuration)
         if moment?.id == next.id {
             withAnimation(.easeOut(duration: Self.momentFade)) { moment = nil }
         }
@@ -713,4 +765,32 @@ final class GameController {
         if trick.plays.isEmpty && card.suit == .hearts { return "Hearts aren't broken yet" }
         return "You can't play that"
     }
+}
+
+/// The pass as it's drawn: all four players' cards gather face down in the middle, then each pile
+/// goes to its receiver.
+struct PassFlight: Equatable {
+    enum Stage: Equatable {
+        /// Your three cards still raised in your hand; the others' at their seats.
+        case lifted
+        /// Four face-down piles in the middle, each nudged toward the player who passed it.
+        case gathered
+        /// Each pile at its receiver; the one for you in your hand, face up.
+        case dealt
+    }
+
+    var stage: Stage = .lifted
+    let direction: PassDirection
+    /// The cards you pass.
+    let yours: [Card]
+    /// The cards passed to you (known once the exchange is applied, before `dealt`).
+    var incoming: [Card] = []
+}
+
+/// What a finished ranked game did to your progress: the update, and your progress before and after
+/// (the results page fills the LP and XP bars from one to the other).
+struct FinishedGame: Equatable {
+    let update: ProgressUpdate
+    let before: PlayerProgress
+    let after: PlayerProgress
 }

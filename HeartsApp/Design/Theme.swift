@@ -6,16 +6,8 @@ enum Theme {
     static let ink = Color(red: 0.11, green: 0.12, blue: 0.23)
     static let gold = Color(red: 1.0, green: 0.78, blue: 0.25)
 
-    static let tableTop = Color(red: 0.13, green: 0.55, blue: 0.45)
-    static let tableBottom = Color(red: 0.05, green: 0.30, blue: 0.33)
-
-    static var tableBackground: some View {
-        ZStack {
-            LinearGradient(colors: [tableTop, tableBottom], startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [.white.opacity(0.16), .clear], center: .center, startRadius: 20, endRadius: 380)
-        }
-        .ignoresSafeArea()
-    }
+    /// The felt behind every screen, in the table look you've chosen (see `Appearance`).
+    static var tableBackground: some View { TableFelt() }
 
     static let clubGreen = Color(red: 0.05, green: 0.58, blue: 0.30)
     static let diamondBlue = Color(red: 0.10, green: 0.42, blue: 0.93)

@@ -20,6 +20,8 @@ extension League {
 struct LeagueBadge: View {
     let rank: LeagueRank
     var size: CGFloat = 64
+    /// The numeral; off for a whole league rather than one division.
+    var showsDivision = true
 
     var body: some View {
         ZStack {
@@ -28,7 +30,7 @@ struct LeagueBadge: View {
                 .scaledToFit()
                 .foregroundStyle(rank.league.color.gradient)
                 .shadow(color: rank.league.color.opacity(0.6), radius: size * 0.12)
-            if rank.league != .champion {
+            if rank.league != .champion, showsDivision {
                 Text(["I", "II", "III"][rank.division - 1])
                     .font(.rounded(size * 0.3, .heavy))
                     .foregroundStyle(.white)

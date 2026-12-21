@@ -76,14 +76,18 @@ struct ViewRenderingTests {
     @Test func handSummaryAndGameOver() async {
         let game = makeGame(ranked: true)
         var progress = PlayerProgress()
-        game.onGameFinished = { progress.record(game: $0) }
+        game.onGameFinished = { state in
+            let before = progress
+            let update = progress.record(game: state)
+            return FinishedGame(update: update, before: before, after: progress)
+        }
         game.start()
         await game.settle()
         await game.passThree()
         await game.playOutHand()
         let result = try! #require(game.lastHandResult)
         render(TableView(game: game, onExit: {}, onPlayAgain: {}))
-        render(HandSummaryView(game: game, result: result, onExit: {}, onPlayAgain: {}))
+        render(HandSummaryView(game: game, result: result))
         render(CoachReview(review: game.handReview, players: game.players))
         render(CoachReview(review: game.handReview, players: game.players, onReport: {}))
         let moon = MoonReview(headline: "Your moon shot fell short", points: [
@@ -105,7 +109,30 @@ struct ViewRenderingTests {
 
         game.coachEnabled = false
         await game.playToGameOver()
-        render(HandSummaryView(game: game, result: game.lastHandResult!, onExit: {}, onPlayAgain: {}))
+        render(TableView(game: game, onExit: {}, onPlayAgain: {}))
+        render(GameResultsView(game: game, onExit: {}, onPlayAgain: {}))
+        render(GameResultsView(game: game, onExit: {}, onPlayAgain: {}), size: CGSize(width: 375, height: 667))
+    }
+
+    /// The results page after a practice game (no league or XP), and the guide at every kind of rank.
+    @Test func resultsAfterPracticeAndTheLeagueGuide() async {
+        let game = makeGame(ranked: false)
+        game.start()
+        await game.settle()
+        game.coachEnabled = false
+        await game.playToGameOver()
+        #expect(game.finishedGame == nil)
+        render(GameResultsView(game: game, onExit: {}, onPlayAgain: {}))
+
+        var progress = PlayerProgress()
+        for (rank, lp) in [(LeagueRank.start, 40), (LeagueRank(.platinum, 1), 180), (LeagueRank(.champion, 1), 320)] {
+            progress.debugSet(rank: rank, lp: lp)
+            for topic in [ProgressTopic.league, .xp] {
+                render(ProgressGuideView(progress: progress, topic: topic, onClose: {}))
+                render(ProgressGuideView(progress: progress, topic: topic, onClose: {}), size: CGSize(width: 375, height: 667))
+            }
+        }
+        render(ResultsPanel(update: progress.record(place: 1, hands: []), onExplain: { _ in }))
     }
 
     @Test func onlySelectedCardsRiseAndHintsNeverMoveCards() {

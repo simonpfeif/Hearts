@@ -16,6 +16,31 @@ final class MenuAndRulesJourneys: JourneyTestCase {
         XCTAssertTrue(waitFor(element("table.pass")).exists, "back at the table, game unchanged")
     }
 
+    /// The league card on Home opens the Leagues & XP guide, and back returns Home.
+    func testTheLeagueCardExplainsLPAndXP() {
+        launch()
+        waitFor(element("home.league")).tap()
+        waitFor(element("guide"))
+        XCTAssertTrue(waitFor(element("guide.lp")).exists, "the guide explains LP")
+        element("guide.close").tap()
+        XCTAssertTrue(waitFor(element("home.play")).exists, "back on Home")
+    }
+
+    /// Levels unlock looks: use one from the Level tab, and Settings shows it chosen (locked ones can't be).
+    func testUsingALookYouUnlocked() {
+        launch(extra: ["-progress", "bronze,3,0,3"])
+        waitFor(element("home.league")).tap()
+        waitFor(element("guide.tab.xp")).tap()
+        let midnight = waitFor(element("guide.reward.table.midnight"))
+        XCTAssertEqual(element("guide.reward.table.burgundy").value as? String, "Locked, level 6")
+        midnight.buttons["Use"].firstMatch.tap()
+        XCTAssertEqual(midnight.value as? String, "In use")
+        element("guide.close").tap()
+        waitFor(element("home.settings")).tap()
+        XCTAssertTrue(waitFor(element("look.table.midnight")).isSelected, "the felt you picked is in use")
+        XCTAssertFalse(element("look.table.burgundy").isEnabled, "a locked look can't be picked")
+    }
+
     func testSettingsArePersisted() {
         launch()
         waitFor(element("home.settings")).tap()

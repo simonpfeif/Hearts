@@ -12,7 +12,7 @@ enum Haptics {
         didSet { if enabled { prepare() } }
     }
 
-    enum Moment: Equatable { case queen, heartsBroken, moon, card }
+    enum Moment: Equatable { case queen, heartsBroken, moon, gameOver, card }
 
     /// Settings keys: the master switch, and the light tap on every card.
     static let enabledKey = "haptics"
@@ -48,7 +48,7 @@ enum Haptics {
             notification.notificationOccurred(.warning)
         case .heartsBroken:
             medium.impactOccurred()
-        case .moon:
+        case .moon, .gameOver:
             notification.notificationOccurred(.success)
         case .card:
             light.impactOccurred()

@@ -5,12 +5,8 @@ import HeartsEngine
 struct HandSummaryView: View {
     let game: GameController
     let result: HandResult
-    var onExit: () -> Void
-    var onPlayAgain: () -> Void
 
     @Environment(\.openURL) private var openURL
-
-    private var isGameOver: Bool { game.state.phase == .gameOver }
 
     /// TESTING ONLY (remove before release): open a pre-filled GitHub issue about this review.
     private func reportReview() {
@@ -46,33 +42,14 @@ struct HandSummaryView: View {
                             onReport: AppEnvironment.showsHintReports ? { reportReview() } : nil)
             }
 
-            if isGameOver, let update = game.progressUpdate {
-                ResultsPanel(update: update)
-            }
-
-            if isGameOver {
-                Button("Play Again", action: onPlayAgain).buttonStyle(PillButtonStyle())
-                    .accessibilityIdentifier("summary.playAgain")
-                Button("Home", action: onExit)
-                    .font(.rounded(16, .semibold))
-                    .foregroundStyle(Theme.ink.opacity(0.7))
-                    .accessibilityIdentifier("summary.home")
-            } else {
-                Button("Next Hand") { game.nextHand() }.buttonStyle(PillButtonStyle())
-                    .accessibilityIdentifier("summary.nextHand")
-            }
+            Button("Next Hand") { game.nextHand() }.buttonStyle(PillButtonStyle())
+                .accessibilityIdentifier("summary.nextHand")
         }
         .padding(24)
     }
 
     @ViewBuilder private var header: some View {
-        if isGameOver {
-            let won = game.state.winners.contains(GameController.you)
-            Text(won ? "🏆" : "🃏").font(.system(size: 54))
-            Text(won ? "You win!" : "\(game.players[game.state.winners[0]].name) wins")
-                .font(.rounded(28, .heavy))
-                .foregroundStyle(Theme.ink)
-        } else if let shooter = result.moonShooter {
+        if let shooter = result.moonShooter {
             Text("🌙").font(.system(size: 54))
             Text(shooter == GameController.you ? "You shot the moon!" : "\(game.players[shooter].name) shot the moon!")
                 .font(.rounded(24, .heavy))
@@ -100,18 +77,25 @@ struct HandSummaryView: View {
     }
 }
 
-/// League and XP changes after a ranked game.
+/// League and XP changes after a ranked game. With `onExplain`, LP and XP are buttons that open
+/// the guide to what they mean.
 struct ResultsPanel: View {
     let update: ProgressUpdate
+    var onExplain: ((ProgressTopic) -> Void)? = nil
     @State private var appeared = false
 
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 stat(placeText, label: "Place")
-                stat(update.lpChange == 0 ? "—" : (update.lpChange > 0 ? "+\(update.lpChange)" : "\(update.lpChange)"),
-                     label: "LP", color: update.lpChange > 0 ? .green : update.lpChange < 0 ? Theme.red : Theme.ink)
-                stat("+\(update.xpGained)", label: "XP", color: .indigo)
+                explained(.league, id: "results.lp") {
+                    stat(update.lpChange == 0 ? "—" : (update.lpChange > 0 ? "+\(update.lpChange)" : "\(update.lpChange)"),
+                         label: "LP", color: update.lpChange > 0 ? .green : update.lpChange < 0 ? Theme.red : Theme.ink,
+                         info: onExplain != nil)
+                }
+                explained(.xp, id: "results.xp") {
+                    stat("+\(update.xpGained)", label: "XP", color: .indigo, info: onExplain != nil)
+                }
             }
             ForEach(Array(update.events.enumerated()), id: \.offset) { _, event in
                 eventRow(event)
@@ -124,10 +108,26 @@ struct ResultsPanel: View {
 
     private var placeText: String { ["1st", "2nd", "3rd", "4th"][update.place - 1] }
 
-    private func stat(_ value: String, label: String, color: Color = Theme.ink) -> some View {
+    /// A tile that opens the guide at `topic` when there's somewhere to open it.
+    @ViewBuilder private func explained(_ topic: ProgressTopic, id: String, @ViewBuilder tile: () -> some View) -> some View {
+        if let onExplain {
+            Button { onExplain(topic) } label: { tile() }
+                .buttonStyle(.plain)
+                .accessibilityHint(topic == .league ? "Explains League Points" : "Explains XP and levels")
+                .accessibilityIdentifier(id)
+        } else {
+            tile()
+        }
+    }
+
+    private func stat(_ value: String, label: String, color: Color = Theme.ink, info: Bool = false) -> some View {
         VStack(spacing: 2) {
             Text(value).font(.rounded(20, .heavy)).foregroundStyle(color)
-            Text(label).font(.rounded(11, .semibold)).foregroundStyle(Theme.ink.opacity(0.55))
+            HStack(spacing: 3) {
+                Text(label)
+                if info { Image(systemName: "info.circle") }
+            }
+            .font(.rounded(11, .semibold)).foregroundStyle(Theme.ink.opacity(0.55))
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
