@@ -17,7 +17,30 @@ struct AppearanceTests {
         let look = Appearance(defaults: freshDefaults())
         #expect(look.cardBack == "back.classic")
         #expect(look.table == "table.green")
+        #expect(look.avatar == "avatar.cool")
+        #expect(look.avatarEmoji == "😎")
         #expect(look.isSelected(Rewards.starter(.cardBack)))
+    }
+
+    @Test func avatarsAreChosenLikeAnyOtherLook() {
+        let defaults = freshDefaults()
+        let look = Appearance(defaults: defaults)
+        let cowboy = Rewards.reward(id: "avatar.cowboy")!
+        #expect(!look.select(cowboy, level: 4), "Cowboy is level 5")
+        #expect(look.select(cowboy, level: 5))
+        #expect(look.avatarEmoji == "🤠")
+        #expect(look.cardBack == "back.classic" && look.table == "table.green", "only the avatar changed")
+        #expect(Appearance(defaults: defaults).avatar == "avatar.cowboy", "remembered")
+    }
+
+    /// At the table your face is the avatar you picked; the CPUs keep their own.
+    @Test func yourSeatShowsYourAvatar() {
+        let game = GameController(rules: .standard, tiers: [.rookie, .rookie, .rookie], seed: 3, cpuDelay: 0, trickPause: 0, store: nil,
+                                  defaults: freshDefaults(), timeScale: 0)
+        #expect(game.players[GameController.you].face == Appearance.shared.avatarEmoji)
+        for cpu in game.players.dropFirst() {
+            #expect(cpu.face == cpu.avatar)
+        }
     }
 
     @Test func onlyUnlockedLooksCanBeChosen() {
@@ -43,9 +66,11 @@ struct AppearanceTests {
         let defaults = freshDefaults()
         defaults.set("back.retired", forKey: Appearance.cardBackKey)
         defaults.set("back.ocean", forKey: Appearance.tableKey)
+        defaults.set("table.plum", forKey: Appearance.avatarKey)
         let look = Appearance(defaults: defaults)
         #expect(look.cardBack == "back.classic")
         #expect(look.table == "table.green")
+        #expect(look.avatar == "avatar.cool")
     }
 
     /// Every look has its own colors: none silently falls through to the default style.
@@ -54,6 +79,23 @@ struct AppearanceTests {
         #expect(Set(felts).count == felts.count)
         let backs = Rewards.of(.cardBack).map { CardBackStyle.of($0.id).symbol }
         #expect(Set(backs).count == backs.count)
+        let faces = Rewards.of(.avatar).map { AvatarStyle.emoji($0.id) }
+        #expect(Set(faces).count == faces.count)
+        // Your avatar never looks like one of the CPUs.
+        #expect(Set(faces).isDisjoint(with: ["🦊", "🐻", "🐼", "🐨", "🐸", "🐰"]))
+        // Later card backs get patterns, every kind of pattern is used.
+        let patterns = Set(Rewards.of(.cardBack).map { "\(CardBackStyle.of($0.id).pattern)" })
+        #expect(patterns.count == 4)
+    }
+
+    /// Folded, the track shows the last two looks you unlocked and the next five to earn.
+    @Test func theRewardTrackShowsWhereYouAre() {
+        #expect(RewardTrack.window(atLevel: 3).map(\.id) == ["back.ocean", "table.midnight", "back.sunset", "avatar.cowboy",
+                                                             "table.burgundy", "back.mint", "back.forest"])
+        // At the start there's nothing behind you but the starters.
+        #expect(RewardTrack.window(atLevel: 1).first?.id == "table.green")
+        // With everything unlocked, it shows the last two.
+        #expect(RewardTrack.window(atLevel: 50).map(\.id) == ["table.obsidian", "avatar.crown"])
     }
 
     @Test func theLeaguePathMarksWhereYouAre() {
@@ -98,6 +140,8 @@ struct AppearanceTests {
         render(RewardTrack(level: 30, appearance: Appearance(defaults: freshDefaults())))
         for reward in Rewards.all {
             render(RewardPreview(reward: reward))
+            render(RewardPreview(reward: reward, plain: true))
+            if reward.kind == .cardBack { render(CardBackView(width: 80, style: reward.id)) }
             render(UnlockedRow(reward: reward, level: 30))
         }
         render(TableFelt(id: "table.plum"))

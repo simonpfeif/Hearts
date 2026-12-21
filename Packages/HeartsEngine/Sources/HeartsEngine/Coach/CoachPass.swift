@@ -71,7 +71,7 @@ extension Coach {
         hands[receiver] = hands[receiver].filter { !lows.contains($0) } + highs
         var sim = handStart.replacingHands(hands.map { $0.sorted() })
         let plans = (0..<4).map { s in tricks.flatMap(\.plays).filter { $0.seat == s }.map(\.card) }
-        replay(&sim, plans: plans)
+        replay(&sim, plans: plans, discards: discards(in: tricks))
         guard let alternative = sim.handHistory.last else { return nil }
         let saved = actual.scoreDeltas[seat] - alternative.scoreDeltas[seat]
         guard saved >= passOutcomeThreshold, relative(alternative, seat) < relative(actual, seat) else { return nil }

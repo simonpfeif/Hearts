@@ -93,8 +93,11 @@ public struct ProgressionConfig: Sendable {
 
     public static let standard = ProgressionConfig()
 
-    /// XP needed to go from `level` to `level + 1`.
-    public func xpToNextLevel(from level: Int) -> Int { 150 + 50 * (level - 1) }
+    /// The most XP any one level asks for, so late levels stay a few games apart.
+    public var maxXPPerLevel = 500
+
+    /// XP needed to go from `level` to `level + 1`: 150, 200, 250 … then flat at `maxXPPerLevel`.
+    public func xpToNextLevel(from level: Int) -> Int { min(150 + 50 * (level - 1), maxXPPerLevel) }
 
     /// CPU opponents for each rank (division I swaps in a stronger bot than III).
     /// Bronze is all beginners (they never go for the moon); they get sharper each division,

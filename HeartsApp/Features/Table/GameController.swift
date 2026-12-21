@@ -15,6 +15,9 @@ struct PlayerInfo: Identifiable, Hashable {
     let avatar: String
     let tint: Color
     let tier: BotTier?
+
+    /// The face to draw: yours is the avatar you picked (it changes live), the CPUs keep theirs.
+    @MainActor var face: String { id == GameController.you ? Appearance.shared.avatarEmoji : avatar }
 }
 
 /// Drives one game: owns the engine state, runs the CPU turns with friendly pacing,

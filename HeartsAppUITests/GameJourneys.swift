@@ -84,4 +84,42 @@ final class GameJourneys: JourneyTestCase {
         element("practice.Expert").tap()
         waitFor(element("table.pass"))
     }
+
+    /// Practice has its own saved game: starting one never asks about (or forfeits) your ranked game,
+    /// and coming back to Practice offers to continue it.
+    func testPracticeKeepsItsOwnGame() {
+        launch()
+        startGameAndPass()
+        tapCard(waitFor(card("2-clubs")))
+        element("table.exit").tap()
+
+        // A practice game starts straight away: the ranked game in progress isn't touched.
+        waitFor(element("home.practice")).tap()
+        XCTAssertFalse(element("practice.continue").exists, "no practice game yet")
+        element("practice.Expert").tap()
+        XCTAssertFalse(element("dialog.newGame").exists, "no prompt about the ranked game")
+        waitFor(element("table.pass"))
+        element("table.exit").tap()
+        XCTAssertTrue(waitFor(element("home.continue")).exists, "the ranked game is still there")
+
+        // Back to Practice: continue it, or pick a tier and be asked first.
+        waitFor(element("home.practice")).tap()
+        XCTAssertTrue(waitFor(element("practice.continue")).label.contains("Expert"))
+        element("practice.Rookie").tap()
+        XCTAssertTrue(waitFor(element("dialog.message")).label.contains("practice game"))
+        XCTAssertFalse(element("dialog.message").label.contains("last-place"), "no forfeit in practice")
+        element("dialog.cancel").tap()
+        XCTAssertTrue(waitFor(element("table.pass")).exists, "Keep Playing goes back into the practice game")
+        element("table.exit").tap()
+
+        // Through the restart, both games are kept, and Continue on Home is still the ranked one.
+        app.terminate()
+        launch(keepState: true)
+        waitFor(element("home.practice")).tap()
+        XCTAssertTrue(waitFor(element("practice.continue")).exists)
+        element("practice.cancel").tap()
+        waitFor(element("home.continue")).tap()
+        waitFor(element("table.handInfo"))
+        XCTAssertFalse(card("2-clubs").exists, "the ranked game, where the 2♣ was already played")
+    }
 }

@@ -16,16 +16,31 @@ struct SavedGame: Codable, Equatable {
     var beginnerMistakeRate: Double? = nil
 }
 
-/// Keeps the game in progress in a small JSON file so it survives the app closing.
+/// Keeps a game in progress in a small JSON file so it survives the app closing.
+/// Ranked and practice games each have their own file, so a practice game never disturbs
+/// (or forfeits) the ranked game you left unfinished.
 struct GameStore: Sendable {
     let url: URL
 
-    init(directory: URL) {
-        url = directory.appending(path: "current-game.json")
+    init(directory: URL, file: String = "current-game.json") {
+        url = directory.appending(path: file)
     }
 
-    /// The app's real store (or the UI test sandbox).
+    /// The app's real ranked-game store (or the UI test sandbox).
     static let live = GameStore(directory: AppEnvironment.storeDirectory)
+    /// The app's real practice-game store.
+    static let livePractice = GameStore(directory: AppEnvironment.storeDirectory, file: "practice-game.json")
+
+    /// Where a ranked or a practice game is kept.
+    static func live(ranked: Bool) -> GameStore { ranked ? live : livePractice }
+
+    /// Before practice had its own file, it shared the ranked one. Moves such a practice game
+    /// over (unless a newer one is already there) so it shows up under Practice.
+    static func moveOldPracticeGame(from rankedStore: GameStore, to practiceStore: GameStore) {
+        guard let saved = rankedStore.load(), saved.ranked != true else { return }
+        if practiceStore.load() == nil { practiceStore.save(saved) }
+        rankedStore.clear()
+    }
 
     func save(_ game: SavedGame) {
         do {

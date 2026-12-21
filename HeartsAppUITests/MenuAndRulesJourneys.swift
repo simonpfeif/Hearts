@@ -35,10 +35,28 @@ final class MenuAndRulesJourneys: JourneyTestCase {
         XCTAssertEqual(element("guide.reward.table.burgundy").value as? String, "Locked, level 6")
         midnight.buttons["Use"].firstMatch.tap()
         XCTAssertEqual(midnight.value as? String, "In use")
+        // The track shows where you are; the rest of it is one tap away.
+        XCTAssertFalse(element("guide.reward.avatar.crown").exists, "the far end of the track is folded away")
+        element("guide.rewards.toggle").tap()
+        XCTAssertTrue(waitFor(element("guide.reward.avatar.crown")).exists)
         element("guide.close").tap()
         waitFor(element("home.settings")).tap()
         XCTAssertTrue(waitFor(element("look.table.midnight")).isSelected, "the felt you picked is in use")
         XCTAssertFalse(element("look.table.burgundy").isEnabled, "a locked look can't be picked")
+    }
+
+    /// An avatar you pick in Settings is your face at the table.
+    func testYourAvatarSitsAtTheTable() {
+        launch(extra: ["-progress", "bronze,3,0,5"])
+        waitFor(element("home.settings")).tap()
+        XCTAssertTrue(waitFor(element("look.avatar.cool")).isSelected, "you start as 😎")
+        element("look.avatar.cowboy").tap()
+        XCTAssertTrue(element("look.avatar.cowboy").isSelected)
+        element("settings.done").tap()
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+        XCTAssertTrue(app.staticTexts["🤠"].firstMatch.exists, "your seat shows the avatar you picked")
+        XCTAssertFalse(app.staticTexts["😎"].firstMatch.exists)
     }
 
     func testSettingsArePersisted() {

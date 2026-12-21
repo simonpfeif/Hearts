@@ -13,7 +13,7 @@ struct ScoreRow: View {
         HStack(spacing: 12) {
             ZStack {
                 Circle().fill(player.tint.gradient).frame(width: 40, height: 40)
-                Text(player.avatar).font(.system(size: 22))
+                Text(player.face).font(.system(size: 22))
             }
             Text(player.name)
                 .font(.rounded(17, .bold))
@@ -128,7 +128,7 @@ struct HandHistoryGrid: View {
             Color.clear.frame(width: Self.labelWidth, height: 1)
             ForEach(players) { player in
                 VStack(spacing: 2) {
-                    Text(player.avatar).font(.system(size: 18))
+                    Text(player.face).font(.system(size: 18))
                     Text(player.name)
                         .font(.rounded(11, .bold))
                         .foregroundStyle(Theme.ink.opacity(0.7))

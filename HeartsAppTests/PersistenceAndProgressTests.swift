@@ -488,11 +488,48 @@ struct EnvironmentTests {
     }
 
     @Test func aPracticeGameInProgressJustWarns() throws {
-        let prompt = try #require(NewGamePrompt.before(.ranked, saved: saved(ranked: false)))
+        let prompt = try #require(NewGamePrompt.before(.practice(.sharp), saved: saved(ranked: false)))
         #expect(!prompt.forfeitsRanked)
-        #expect(prompt.message == "Your game in progress will be lost.")
+        #expect(prompt.message == "Your practice game in progress will be lost. Your ranked game isn't affected.")
         // Saves from before leagues existed (ranked nil) were practice.
         #expect(NewGamePrompt.before(.ranked, saved: saved(ranked: nil))?.forfeitsRanked == false)
+        #expect(NewGamePrompt.before(.ranked, saved: saved(ranked: nil))?.message == "Your game in progress will be lost.")
+    }
+
+    /// Ranked and practice games are kept in separate files, so neither replaces the other.
+    @Test func rankedAndPracticeGamesAreSavedSeparately() {
+        let directory = URL.temporaryDirectory.appending(path: "hearts-tests-\(UUID().uuidString)")
+        let ranked = GameStore(directory: directory)
+        let practice = GameStore(directory: directory, file: "practice-game.json")
+        #expect(ranked.url != practice.url)
+        ranked.save(saved(ranked: true))
+        practice.save(saved(ranked: false))
+        practice.clear()
+        #expect(ranked.load()?.ranked == true, "clearing practice leaves the ranked game")
+        #expect(GameStore.live(ranked: true).url == GameStore.live.url)
+        #expect(GameStore.live(ranked: false).url == GameStore.livePractice.url)
+    }
+
+    /// Before the split, a practice game sat in the ranked file; it moves over to Practice.
+    @Test func anOldPracticeSaveMovesToThePracticeSlot() {
+        let directory = URL.temporaryDirectory.appending(path: "hearts-tests-\(UUID().uuidString)")
+        let ranked = GameStore(directory: directory)
+        let practice = GameStore(directory: directory, file: "practice-game.json")
+        ranked.save(saved(ranked: false))
+        GameStore.moveOldPracticeGame(from: ranked, to: practice)
+        #expect(ranked.load() == nil)
+        #expect(practice.load()?.ranked == false)
+        // A ranked game stays put.
+        ranked.save(saved(ranked: true))
+        GameStore.moveOldPracticeGame(from: ranked, to: practice)
+        #expect(ranked.load()?.ranked == true)
+    }
+
+    @Test func thePickerSummarizesTheUnfinishedPracticeGame() {
+        let summary = PracticeInProgress(saved(ranked: false))
+        #expect(summary.tier == .solid)
+        #expect(summary.hand == 1)
+        #expect(summary.summary == "vs Solid · Hand 1 · you have 0 pts")
     }
 }
 

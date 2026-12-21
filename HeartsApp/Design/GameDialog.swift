@@ -75,9 +75,27 @@ struct NewGameDialog: View {
     }
 }
 
-/// Choosing a practice opponent: every tier with what it's like to play against.
+/// The practice game you left unfinished, as the picker shows it.
+struct PracticeInProgress: Equatable {
+    let tier: BotTier
+    let yourScore: Int
+    let hand: Int
+
+    init(_ saved: SavedGame) {
+        tier = saved.tiers.max() ?? .casual
+        yourScore = saved.state.scores[0]
+        hand = saved.state.handNumber + 1
+    }
+
+    var summary: String { "vs \(tier.displayName) · Hand \(hand) · you have \(yourScore) pts" }
+}
+
+/// Choosing a practice opponent: every tier with what it's like to play against. An unfinished
+/// practice game is offered first; picking a tier instead asks before replacing it.
 struct PracticePicker: View {
+    var inProgress: PracticeInProgress? = nil
     var onPick: (BotTier) -> Void
+    var onContinue: () -> Void = {}
     var onCancel: () -> Void
 
     var body: some View {
@@ -91,6 +109,36 @@ struct PracticePicker: View {
                     .foregroundStyle(Theme.ink.opacity(0.6))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let inProgress {
+                Button(action: onContinue) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.red.gradient, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Continue practice")
+                                .font(.rounded(16, .heavy))
+                                .foregroundStyle(Theme.ink)
+                            Text(inProgress.summary)
+                                .font(.rounded(12, .medium))
+                                .foregroundStyle(Theme.ink.opacity(0.6))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Theme.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.red.opacity(0.5), lineWidth: 1.5))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("practice.continue")
+                Text("OR START A NEW ONE")
+                    .font(.rounded(11, .heavy))
+                    .foregroundStyle(Theme.ink.opacity(0.45))
             }
             VStack(spacing: 8) {
                 ForEach(BotTier.allCases, id: \.rawValue) { tier in

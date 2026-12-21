@@ -82,7 +82,14 @@ extension Coach {
         }
         let missing = Moon.missingTopHearts(state: state, seat: seat).prefix(2)
         if !missing.isEmpty, share < 0.5 {
-            text += " The \(listed(Array(missing))) \(missing.count == 1 ? "is" : "are") still out."
+            let verb = missing.count == 1 ? "is" : "are"
+            if !state.hands[seat].contains(where: { $0.suit == .hearts }) {
+                // With no hearts you can't win them yourself: someone would have to throw them on your tricks.
+                let them = missing.count == 1 ? "it" : "them"
+                text += " The \(listed(Array(missing))) \(verb) still out, and with no hearts of your own you'd need someone to throw \(them) on your tricks."
+            } else {
+                text += " The \(listed(Array(missing))) \(verb) still out."
+            }
         }
         return [text]
     }

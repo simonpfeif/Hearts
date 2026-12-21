@@ -295,7 +295,7 @@ struct SeatView: View {
                 Circle()
                     .fill(player.tint.gradient)
                     .frame(width: 56, height: 56)
-                Text(player.avatar).font(.system(size: 30))
+                Text(player.face).font(.system(size: 30))
             }
             .overlay {
                 Circle()
@@ -594,7 +594,7 @@ struct YouStrip: View {
     var body: some View {
         let haul = game.haul(for: GameController.you)
         HStack(spacing: 8) {
-            Text(game.players[GameController.you].avatar)
+            Text(game.players[GameController.you].face)
                 .font(.system(size: 18))
                 .frame(width: 30, height: 30)
                 .background(Theme.red.gradient, in: Circle())

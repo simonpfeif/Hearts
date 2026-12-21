@@ -215,6 +215,8 @@ struct ViewRenderingTests {
         render(NewGameDialog(prompt: NewGamePrompt(mode: .ranked, forfeitsRanked: true), onConfirm: {}, onKeepPlaying: {}, onCancel: {}))
         render(NewGameDialog(prompt: NewGamePrompt(mode: .practice(.casual), forfeitsRanked: false), onConfirm: {}, onKeepPlaying: {}, onCancel: {}))
         render(PracticePicker(onPick: { _ in }, onCancel: {}))
+        let unfinished = SavedGame(seed: 1, tiers: [.expert, .expert, .expert], state: GameState(seed: 1), rng: SeededRNG(seed: 1), ranked: false)
+        render(PracticePicker(inProgress: PracticeInProgress(unfinished), onPick: { _ in }, onCancel: {}))
         #expect(BotTier.allCases.allSatisfy { !$0.practiceBlurb.isEmpty })
     }
 

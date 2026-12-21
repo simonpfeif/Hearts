@@ -4,8 +4,11 @@ import HeartsEngine
 struct HomeView: View {
     let progress: PlayerProgress
     var canContinue: Bool
+    /// An unfinished practice game, offered in the practice picker.
+    var practiceInProgress: PracticeInProgress? = nil
     var onPlay: (GameMode) -> Void
     var onContinue: () -> Void
+    var onContinuePractice: () -> Void = {}
     @State private var showSettings = false
     @State private var showPractice = false
     @State private var showGuide = false
@@ -90,9 +93,12 @@ struct HomeView: View {
         // The game's own picker, not a system menu.
         .overlay {
             if showPractice {
-                PracticePicker(onPick: { tier in
+                PracticePicker(inProgress: practiceInProgress, onPick: { tier in
                     showPractice = false
                     onPlay(.practice(tier))
+                }, onContinue: {
+                    showPractice = false
+                    onContinuePractice()
                 }, onCancel: { showPractice = false })
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }

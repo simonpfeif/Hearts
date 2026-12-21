@@ -41,6 +41,7 @@ struct SettingsView: View {
                         SettingsCard("Look", footer: "Level up to unlock more. Every ranked game earns XP.") {
                             LookPicker(kind: .cardBack, level: level)
                             LookPicker(kind: .table, level: level)
+                            LookPicker(kind: .avatar, level: level)
                         }
                         SettingsCard("Gameplay") {
                             ChoiceRow(title: "CPU speed", options: [(0.7, "Relaxed"), (1.0, "Normal"), (1.8, "Fast")],
@@ -105,7 +106,7 @@ struct LookPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(kind == .cardBack ? "Card back" : "Table")
+            Text(kind.displayName)
                 .font(.rounded(16, .semibold))
                 .foregroundStyle(Theme.ink)
             ScrollView(.horizontal, showsIndicators: false) {

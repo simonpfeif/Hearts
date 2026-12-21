@@ -92,6 +92,16 @@ import Testing
         #expect(p.lp == ProgressionConfig.standard.lpAfterSetback)
     }
 
+    /// Each level asks for 50 more XP than the last, until it levels off so late levels stay in reach.
+    @Test func xpPerLevelGrowsThenLevelsOff() {
+        let config = ProgressionConfig.standard
+        #expect(config.xpToNextLevel(from: 1) == 150)
+        #expect(config.xpToNextLevel(from: 2) == 200)
+        #expect(config.xpToNextLevel(from: 8) == 500)
+        #expect(config.xpToNextLevel(from: 9) == 500)
+        #expect(config.xpToNextLevel(from: 49) == 500)
+    }
+
     @Test func levelsUpFromXP() {
         var p = PlayerProgress()
         let update = p.record(place: 1, hands: Array(repeating: HandResult(rawPoints: [0, 13, 13, 0], moonShooter: nil, scoreDeltas: [0, 13, 13, 0]), count: 5))

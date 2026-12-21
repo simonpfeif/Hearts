@@ -269,7 +269,11 @@ public enum Principles {
                     "\(lacking) throw away the \(card) before it wins you a trick later."
                 })
             }
-            if let high = options.filter({ !$0.isPenalty }).max(by: byRank) {
+            // With the Q♠ in your own hand, your K♠ and A♠ can't catch her from anyone, so they aren't
+            // the urgent card to shed: prefer a high card of another suit.
+            let holdsQueen = tracker.hand.contains(.queenOfSpades)
+            let sheddable = options.filter { !$0.isPenalty && !(holdsQueen && $0.suit == .spades && $0.rank > .queen) }
+            if let high = (sheddable.isEmpty ? options.filter { !$0.isPenalty } : sheddable).max(by: byRank) {
                 found.append(Principle(kind: .shedHighCard, cards: [high], priority: 45) { card in
                     "\(lacking) throw away the \(card). High cards like it can win you tricks you don't want."
                 })
@@ -304,6 +308,14 @@ public enum Principles {
                 })
             }
         }
+        // The first trick has no points in it whoever wins (standard rules), so from any seat it's a free
+        // chance to get rid of a high club. (Playing last is handled above.)
+        let freeFirstTrick = state.completedTricks.isEmpty && !isLast && points <= 0
+        if freeFirstTrick, let top = options.filter({ !$0.isPenalty }).max(by: byRank), top.rank > winner.rank {
+            found.append(Principle(kind: .winCleanTrickLast, cards: [top], priority: 65, tolerance: 1.5) { card in
+                "No points can be played on the first trick, so it's a free chance to get rid of a high \(lead.singular) like the \(card)."
+            })
+        }
         if let duck = ducks.max(by: byRank) {
             let pts = points > 0 ? " The trick already has \(points) point\(points == 1 ? "" : "s") in it." : ""
             found.append(Principle(kind: .duck, cards: [duck], priority: 60) { card in
@@ -315,7 +327,7 @@ public enum Principles {
                     "The \(card) also stays under the \(winner), so you won't win the trick."
                 })
             }
-        } else if !isLast, let low = options.filter({ $0 != .queenOfSpades }).min(by: byRank) {
+        } else if !isLast, !freeFirstTrick, let low = options.filter({ $0 != .queenOfSpades }).min(by: byRank) {
             found.append(Principle(kind: .cantDuckPlayLow, cards: [low], priority: 55) { card in
                 "You can't go under the \(winner), so play your lowest \(lead.singular) and hope someone plays higher."
             })

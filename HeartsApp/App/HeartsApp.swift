@@ -53,12 +53,17 @@ struct NewGamePrompt: Equatable {
     static let title = "Are you sure you want to start a new game?"
 
     var message: String {
-        forfeitsRanked
-            ? "Your ranked game in progress will end and count as a last-place finish in your league."
-            : "Your game in progress will be lost."
+        if forfeitsRanked {
+            "Your ranked game in progress will end and count as a last-place finish in your league."
+        } else if mode == .ranked {
+            "Your game in progress will be lost."
+        } else {
+            "Your practice game in progress will be lost. Your ranked game isn't affected."
+        }
     }
 
-    /// Nil when there's no unfinished game to lose.
+    /// Nil when there's no unfinished game to lose. `saved` is the game in the same slot as `mode`
+    /// (ranked or practice): starting practice never touches a ranked game, and vice versa.
     static func before(_ mode: GameMode, saved: SavedGame?) -> NewGamePrompt? {
         guard let saved, saved.state.phase != .gameOver else { return nil }
         return NewGamePrompt(mode: mode, forfeitsRanked: saved.ranked == true)
@@ -69,7 +74,8 @@ struct RootView: View {
     @State private var game: GameController?
     @State private var pendingNewGame: NewGamePrompt?
     @State private var lastMode: GameMode = .ranked
-    @State private var savedGame: SavedGame? = GameStore.live.load()
+    @State private var rankedSave: SavedGame? = RootView.loadRankedSave()
+    @State private var practiceSave: SavedGame? = GameStore.livePractice.load()
     @State private var progress = ProgressStore.live.load()
     private let prefs = Preferences()
 
@@ -80,8 +86,10 @@ struct RootView: View {
                     .id(ObjectIdentifier(game))
                     .transition(.move(edge: .bottom))
             } else {
-                HomeView(progress: progress, canContinue: savedGame != nil,
-                         onPlay: requestNewGame, onContinue: continueGame)
+                HomeView(progress: progress, canContinue: rankedSave != nil,
+                         practiceInProgress: practiceSave.map(PracticeInProgress.init),
+                         onPlay: requestNewGame, onContinue: { continueGame(ranked: true) },
+                         onContinuePractice: { continueGame(ranked: false) })
                     .transition(.opacity)
             }
         }
@@ -108,7 +116,7 @@ struct RootView: View {
                 progress.debugSet(rank: LeagueRank(league, division), lp: lp, level: level)
                 ProgressStore.live.save(progress)
             }
-            if args.contains("-continue") { continueGame(); return }
+            if args.contains("-continue") { continueGame(ranked: true); return }
             guard args.contains("-autostart") || args.contains("-autopilot") || args.contains("-autopass") else { return }
             var seed = UInt64.random(in: 0...UInt64.max)
             if args.contains("-deal2c") {
@@ -129,8 +137,16 @@ struct RootView: View {
         #endif
     }
 
+    /// The ranked game left unfinished (an old shared-file practice game is moved to Practice first).
+    private static func loadRankedSave() -> SavedGame? {
+        GameStore.moveOldPracticeGame(from: .live, to: .livePractice)
+        return GameStore.live.load()
+    }
+
+    private func save(for mode: GameMode) -> SavedGame? { mode == .ranked ? rankedSave : practiceSave }
+
     private func requestNewGame(_ mode: GameMode) {
-        if let prompt = NewGamePrompt.before(mode, saved: savedGame) {
+        if let prompt = NewGamePrompt.before(mode, saved: save(for: mode)) {
             pendingNewGame = prompt
         } else {
             newGame(mode)
@@ -139,8 +155,9 @@ struct RootView: View {
 
     /// "Keep Playing" in the new-game dialog: back into the game you were asked about.
     private func keepPlaying() {
+        guard let prompt = pendingNewGame else { return }
         pendingNewGame = nil
-        continueGame()
+        continueGame(ranked: prompt.mode == .ranked)
     }
 
     private func startOver(_ prompt: NewGamePrompt) {
@@ -149,29 +166,32 @@ struct RootView: View {
             progress.recordForfeit()
             ProgressStore.live.save(progress)
         }
-        savedGame = nil
+        if prompt.mode == .ranked { rankedSave = nil } else { practiceSave = nil }
         newGame(prompt.mode)
     }
 
-    private func continueGame() {
-        guard let savedGame else { return newGame(.ranked) }
+    private func continueGame(ranked: Bool) {
+        guard let saved = ranked ? rankedSave : practiceSave else { return newGame(.ranked) }
         Haptics.enabled = prefs.haptics
-        let controller = GameController(saved: savedGame,
+        let controller = GameController(saved: saved,
                                         cpuDelay: 0.4 / prefs.cpuSpeed,
                                         trickPause: 1.1 / prefs.cpuSpeed,
-                                        autoPlayForcedMoves: prefs.autoPlayForced)
-        lastMode = controller.ranked ? .ranked : .practice(savedGame.tiers.max() ?? .casual)
+                                        autoPlayForcedMoves: prefs.autoPlayForced,
+                                        store: .live(ranked: ranked))
+        lastMode = ranked ? .ranked : .practice(saved.tiers.max() ?? .casual)
         show(controller)
     }
 
     private func exitToHome() {
-        savedGame = GameStore.live.load()
+        rankedSave = GameStore.live.load()
+        practiceSave = GameStore.livePractice.load()
         withAnimation(Theme.bouncy) { game = nil }
     }
 
     private func newGame(_ mode: GameMode, seed: UInt64? = nil) {
         let seed = seed ?? AppEnvironment.fixedSeed ?? .random(in: 0...UInt64.max)
-        GameStore.live.clear()
+        let store = GameStore.live(ranked: mode == .ranked)
+        store.clear()
         Haptics.enabled = prefs.haptics
         lastMode = mode
         let tiers: [BotTier] = switch mode {
@@ -185,7 +205,8 @@ struct RootView: View {
                             beginnerMistakeRate: mistakeRate,
                             cpuDelay: 0.4 / prefs.cpuSpeed,
                             trickPause: 1.1 / prefs.cpuSpeed,
-                            autoPlayForcedMoves: prefs.autoPlayForced))
+                            autoPlayForcedMoves: prefs.autoPlayForced,
+                            store: store))
     }
 
     private func show(_ controller: GameController) {

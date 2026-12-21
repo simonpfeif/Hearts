@@ -109,6 +109,7 @@ public enum Coach {
         var details: [String] = moonOver(state: state, seat: seat, names: names)
             + moonEndsThisTrick(state: state, seat: seat, pick: pick.card)
         if let moonLine { details += moonDoubts(moonLine, state: state, seat: seat, pick: pick.card) }
+        details += takingPointsOnPurpose(pick, analysis: analysis, group: group, state: state, seat: seat)
         if group.count > 1 {
             let others = group.filter { $0 != pick.card }
             details.append("The \(listed(others)) \(others.count == 1 ? "works" : "work") exactly the same.")
@@ -131,6 +132,35 @@ public enum Coach {
             details.append("Also a good choice: \(alternative).")
         }
         return Hint(cards: [pick.card] + group.filter { $0 != pick.card }, reason: reason, details: details)
+    }
+
+    /// When the hint wins a trick with points on purpose, say why that beats ducking: a sure-winning
+    /// heart takes a heart trick sooner or later anyway, and what the other cards cost on average.
+    static func takingPointsOnPurpose(_ pick: CardAnalysis, analysis: SearchAnalysis, group: [Card],
+                                      state: GameState, seat: Int) -> [String] {
+        guard certainlyWins(pick.card, state: state), pointsText(state, adding: pick.card).hasPoints else { return [] }
+        var lines: [String] = []
+        if pick.card.suit == .hearts {
+            let bosses = state.hands[seat].filter { $0.suit == .hearts && $0 != pick.card
+                && MoonPolicy.isBoss($0, state: state, seat: seat) }
+            if let other = bosses.max(by: { $0.rank < $1.rank }) {
+                lines.append("Your \(other) can't lose to another heart either, so you'll likely win a heart trick sooner or later anyway.")
+            } else if MoonPolicy.isBoss(pick.card, state: state, seat: seat),
+                      state.hands[seat].filter({ $0.suit == .hearts }).count == 1 {
+                lines.append("The \(pick.card) can't lose to another heart, so it would likely win a trick full of hearts sooner or later anyway.")
+            }
+        }
+        let others = analysis.cards.filter { !group.contains($0.card) }
+        if let next = others.min(by: { $0.value < $1.value }) {
+            let gap = (next.expectedPoints - pick.expectedPoints).rounded()
+            if gap >= 2 {
+                let lead = state.currentTrick?.leadSuit
+                let ducking = lead != nil && next.winsTrick < 0.5
+                let who = ducking ? "Ducking with the \(next.card)" : others.count == 1 ? "The \(next.card)" : "Any other card"
+                lines.append("\(who) costs you about \(Int(gap)) more points by the end of the hand, on average.")
+            }
+        }
+        return lines
     }
 
     /// The reason for a hinted card: its principle, unless what the search measured contradicts it.
@@ -158,7 +188,7 @@ public enum Coach {
         }
         guard pick.winsTrick > 0.6 || sure else { return "Play the \(card). It's your safest option here." }
         guard let state else { return "Play the \(card). It will probably win this trick." }
-        let (points, hasPoints) = pointsText(state, adding: card)
+        let (points, hasPoints) = pointsText(state, adding: card, names: names)
         var worth = points
         // ", but it's only 4 points." / ", and there are no points in it so far."
         var tail = (hasPoints ? ", but " : ", and ") + worth
@@ -187,13 +217,34 @@ public enum Coach {
         return MoonPolicy.isBoss(card, state: state, seat: seat)
     }
 
-    /// "it's only 4 points." / "there are no points in it so far.", counting the card you'd add.
-    static func pointsText(_ state: GameState, adding card: Card) -> (text: String, hasPoints: Bool) {
+    /// "it's only 4 points." / "there are no points in it so far.", counting the card you'd add, and
+    /// (in a heart trick) the heart each player still to play must add if they have one.
+    static func pointsText(_ state: GameState, adding card: Card, names: [String]? = nil) -> (text: String, hasPoints: Bool) {
         let trick = state.currentTrick
         let points = (trick?.points(rules: state.rules) ?? 0) + card.points(rules: state.rules)
-        let complete = trick?.plays.count == 3
+        let played = trick?.plays.count ?? 0
+        let complete = played == 3
+        // Hearts led (or you lead one): everyone after you who may still have a heart must follow with one.
+        var followers: [Int] = []
+        if let seat = state.turn, (trick?.leadSuit ?? card.suit) == .hearts, !complete {
+            let tracker = CardTracker(state: state, seat: seat)
+            let after = (played + 1..<4).map { (seat + $0 - played) % 4 }
+            followers = Array(after.filter { !tracker.voids[$0].contains(.hearts) }
+                .prefix(tracker.unseen(in: .hearts).count))
+        }
+        func pts(_ n: Int) -> String { n == 1 ? "1 point" : "\(n) points" }
+        if !followers.isEmpty {
+            let most = points + followers.count
+            if played == 0 {
+                return ("everyone who still has a heart must add one, so it can be up to \(pts(most)).", true)
+            }
+            let who = names.map { names in listed(followers.map { names[$0] }) }
+            let adds = who.map { followers.count == 1 ? "if \($0) adds a heart" : "if \($0) add hearts" }
+                ?? "once everyone follows"
+            return ("it's \(pts(points)) so far, up to \(pts(most)) \(adds).", true)
+        }
         if points <= 0 { return (complete ? "there are no points in it." : "there are no points in it so far.", false) }
-        return ("it's only \(points == 1 ? "1 point" : "\(points) points").", true)
+        return ("it's only \(pts(points)).", true)
     }
 
     /// Cards that play exactly alike: same suit, with nothing still in play between them

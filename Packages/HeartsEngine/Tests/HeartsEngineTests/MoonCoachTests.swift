@@ -95,7 +95,7 @@ struct MoonCoachTests {
         #expect(insight.trickNumber == 2)
         #expect(insight.better == .queenOfSpades)
         #expect(insight.pointsSaved == 13)
-        #expect(insight.reason == "You have no diamonds, so dump the Q♠ on Kai! You'd have avoided taking the Q♠ (trick 5).")
+        #expect(insight.reason == "You have no diamonds, so dump the Q♠ on Kai! You'd probably have avoided taking the Q♠ (trick 5).")
     }
 
     @Test func reportedHandHintsWarnAboutTheMoonThenSayItsOver() {
@@ -306,7 +306,7 @@ struct MoonCoachTests {
                 for option in state.legalPlays(for: 0) where option != play.card {
                     var sim = state
                     try! sim.apply(.play(seat: 0, card: option))
-                    Coach.replay(&sim, plans: (0..<4).map { Array(plans[$0][used[$0]...]) })
+                    Coach.replay(&sim, plans: (0..<4).map { Array(plans[$0][used[$0]...]) }, discards: Coach.discards(in: tricks))
                     if outcome(sim.handHistory.last!) { return true }
                 }
             }
@@ -422,26 +422,31 @@ struct MoonCoachTests {
         let review = Coach.reviewHand(handStart: start, tricks: tricks, seat: 0, names: names)
         let plans = (0..<4).map { s in tricks.flatMap(\.plays).filter { $0.seat == s }.map(\.card) }
         for insight in review.insights {
-            var sim = start
-            var used = [0, 0, 0, 0]
-            var done = false
-            for (index, t) in tricks.enumerated() where !done {
-                for play in t.plays where !done {
-                    if play.seat == 0, index + 1 == insight.trickNumber {
-                        #expect(play.card == insight.played)
-                        #expect(sim.legalPlays(for: 0).contains(insight.better))
-                        try! sim.apply(.play(seat: 0, card: insight.better))
-                        Coach.replay(&sim, plans: (0..<4).map { Array(plans[$0][used[$0]...]) })
-                        done = true
-                    } else {
-                        try! sim.apply(.play(seat: play.seat, card: play.card))
-                        used[play.seat] += 1
+            // The review keeps the less flattering of its two replay styles; both must beat what happened.
+            let results = ReplayStyle.allCases.map { style -> HandResult in
+                var sim = start
+                var used = [0, 0, 0, 0]
+                var done = false
+                for (index, t) in tricks.enumerated() where !done {
+                    for play in t.plays where !done {
+                        if play.seat == 0, index + 1 == insight.trickNumber {
+                            #expect(play.card == insight.played)
+                            #expect(sim.legalPlays(for: 0).contains(insight.better))
+                            try! sim.apply(.play(seat: 0, card: insight.better))
+                            Coach.replay(&sim, plans: (0..<4).map { Array(plans[$0][used[$0]...]) },
+                                         discards: Coach.discards(in: tricks), style: style)
+                            done = true
+                        } else {
+                            try! sim.apply(.play(seat: play.seat, card: play.card))
+                            used[play.seat] += 1
+                        }
                     }
                 }
+                return sim.handHistory.last!
             }
-            let better = sim.handHistory.last!
+            let better = results.max { Coach.relative($0, 0) < Coach.relative($1, 0) }!
             #expect(actual.scoreDeltas[0] - better.scoreDeltas[0] == insight.pointsSaved)
-            #expect(Coach.relative(better, 0) < Coach.relative(actual, 0))
+            #expect(results.allSatisfy { Coach.relative($0, 0) < Coach.relative(actual, 0) })
         }
         // One note per lesson.
         #expect(Set(review.insights.map(\.better)).count == review.insights.count)
@@ -477,7 +482,7 @@ struct MoonCoachTests {
             playOut(&state, bots: [RookieBot(), SolidBot(), CasualBot(), MoonGoer()], seed: seed)
             var sim = start
             let plans = (0..<4).map { s in state.completedTricks.flatMap(\.plays).filter { $0.seat == s }.map(\.card) }
-            Coach.replay(&sim, plans: plans)
+            Coach.replay(&sim, plans: plans, discards: Coach.discards(in: state.completedTricks))
             #expect(sim.completedTricks == state.completedTricks)
             #expect(sim.handHistory.last == state.handHistory.last)
         }

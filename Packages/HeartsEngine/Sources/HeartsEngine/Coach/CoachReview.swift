@@ -53,6 +53,7 @@ extension Coach {
         let actual = Scoring.handResult(tricks: tricks, rules: rules)
         let mine = actual.scoreDeltas[seat]
         let plans = (0..<4).map { s in tricks.flatMap(\.plays).filter { $0.seat == s }.map(\.card) }
+        let discards = Self.discards(in: tricks)
         var used = [0, 0, 0, 0]
 
         var state = handStart
@@ -71,10 +72,16 @@ extension Coach {
                         let remaining = (0..<4).map { Array(plans[$0][used[$0]...]) }
                         var outcomes: [(card: Card, result: HandResult, tricks: [Trick])] = []
                         for option in options where option != play.card {
-                            var sim = state
-                            try! sim.apply(.play(seat: seat, card: option))
-                            replay(&sim, plans: remaining)
-                            outcomes.append((option, sim.handHistory.last!, sim.completedTricks))
+                            // Two ways the others might react where their real card no longer fits. A card
+                            // only counts as better if it is under both; keep the less flattering result.
+                            let runs = ReplayStyle.allCases.map { style in
+                                var sim = state
+                                try! sim.apply(.play(seat: seat, card: option))
+                                replay(&sim, plans: remaining, discards: discards, style: style)
+                                return (result: sim.handHistory.last!, tricks: sim.completedTricks)
+                            }
+                            let worst = runs.max { relative($0.result, seat) < relative($1.result, seat) }!
+                            outcomes.append((option, worst.result, worst.tricks))
                         }
                         if moonChance == nil, actual.moonShooter != seat,
                            let shot = outcomes.first(where: { $0.result.moonShooter == seat }) {
@@ -160,13 +167,33 @@ extension Coach {
         return Double(result.scoreDeltas[seat]) - others.reduce(0, +) / 3
     }
 
-    /// Finishes the hand with each seat playing its next planned card that's still legal
-    /// (falling back to the simple policy when none is).
-    static func replay(_ sim: inout GameState, plans: [[Card]]) {
+    /// Cards played off-suit (thrown away while void) in a hand.
+    static func discards(in tricks: [Trick]) -> Set<Card> {
+        Set(tricks.flatMap { trick in trick.plays.filter { $0.card.suit != trick.leadSuit }.map(\.card) })
+    }
+
+    /// Finishes the hand with each seat playing the card it really played next, when that card still
+    /// fits: it's legal, and used the same way (a card thrown away while void is only thrown away again,
+    /// never played to follow suit). Otherwise the seat chooses by `style`. Pulling cards forward or
+    /// out of their role would have players do things they never would, like playing the A♠ they
+    /// really dumped on a diamond under a spade lead, straight onto your Q♠.
+    static func replay(_ sim: inout GameState, plans: [[Card]], discards: Set<Card>, style: ReplayStyle = .simple) {
         var queue = plans
+        var rng = SeededRNG(seed: 0xC0AC4)
         while sim.phase == .playing, let seat = sim.turn {
+            // Skip planned cards this seat doesn't hold here (after a different pass, say).
+            while let next = queue[seat].first, !sim.hands[seat].contains(next) { queue[seat].removeFirst() }
             let legal = Set(sim.legalPlays(for: seat))
-            let card = queue[seat].first(where: legal.contains) ?? Rollout.choose(sim, seat: seat)
+            let lead = sim.currentTrick?.leadSuit
+            let fits: (Card) -> Bool = { card in
+                legal.contains(card) && discards.contains(card) == (lead != nil && card.suit != lead)
+            }
+            let card = queue[seat].first.flatMap { fits($0) ? $0 : nil } ?? {
+                switch style {
+                case .simple: Rollout.choose(sim, seat: seat)
+                case .solid: SolidBot().choosePlay(state: sim, seat: seat, rng: &rng)
+                }
+            }()
             queue[seat].removeAll { $0 == card }
             try! sim.apply(.play(seat: seat, card: card))
         }
@@ -199,10 +226,19 @@ extension Coach {
             parts.append("won the J♦")
         }
         let saved = actual.result.scoreDeltas[seat] - alternative.result.scoreDeltas[seat]
-        guard !parts.isEmpty else { return "You'd have taken \(saved) fewer points by the end of the hand." }
+        // "Probably": the others might not have played the way the replay assumes.
+        guard !parts.isEmpty else { return "You'd probably have taken \(saved) fewer points by the end of the hand." }
         let joined = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
-        return "You'd have \(joined)."
+        return "You'd probably have \(joined)."
     }
+}
+
+/// How a seat picks a card in a replay when the card it really played no longer fits.
+enum ReplayStyle: CaseIterable {
+    /// Duck when you can, dump the Q♠ and high hearts when you can't follow.
+    case simple
+    /// The card-counting CPU.
+    case solid
 }
 
 /// Evidence, gathered play by play, that a player was going for the moon.

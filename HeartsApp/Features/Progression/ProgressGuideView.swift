@@ -37,7 +37,6 @@ struct ProgressGuideView: View {
             Theme.tableBackground
             VStack(spacing: 0) {
                 topBar
-                tabs
                 ScrollView {
                     Group {
                         switch tab {
@@ -58,23 +57,19 @@ struct ProgressGuideView: View {
         .accessibilityIdentifier("guide")
     }
 
+    /// Back, then the League | Level switch: no title, the tabs say what this is.
     private var topBar: some View {
-        ZStack {
-            Text("Progress")
-                .font(.rounded(20, .heavy))
-                .foregroundStyle(.white)
-            HStack {
-                Button(action: onClose) {
-                    Image(systemName: "chevron.left")
-                        .font(.rounded(17, .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.white.opacity(0.18), in: Circle())
-                }
-                .accessibilityLabel("Back")
-                .accessibilityIdentifier("guide.close")
-                Spacer()
+        HStack(spacing: 10) {
+            Button(action: onClose) {
+                Image(systemName: "chevron.left")
+                    .font(.rounded(17, .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.18), in: Circle())
             }
+            .accessibilityLabel("Back")
+            .accessibilityIdentifier("guide.close")
+            tabs
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -89,8 +84,6 @@ struct ProgressGuideView: View {
         }
         .padding(4)
         .background(.black.opacity(0.18), in: Capsule())
-        .padding(.horizontal, 20)
-        .padding(.bottom, 8)
     }
 
     private func tabButton(_ topic: ProgressTopic, icon: String, title: String, unit: String, tint: Color) -> some View {
@@ -460,16 +453,50 @@ struct NextReward: View {
     }
 }
 
-/// Every look in level order: unlocked ones can be used right here, locked ones show their level.
+/// The reward track: how many looks you've collected, then the stretch around where you are (the
+/// last two you unlocked and the next five to earn). "Show all" opens the whole track.
 struct RewardTrack: View {
     let level: Int
     let appearance: Appearance
+    @State private var showAll = false
+
+    /// The looks shown when the track is folded: two behind you and five ahead.
+    static func window(atLevel level: Int, behind: Int = 2, ahead: Int = 5) -> [Reward] {
+        let all = Rewards.all
+        let firstLocked = all.firstIndex { !$0.isUnlocked(atLevel: level) } ?? all.count
+        let start = max(0, firstLocked - behind)
+        let end = min(all.count, firstLocked + ahead)
+        return Array(all[start..<end])
+    }
 
     var body: some View {
+        let unlocked = Rewards.all.filter { $0.isUnlocked(atLevel: level) }.count
         VStack(spacing: 8) {
-            ForEach(Rewards.all) { reward in
+            HStack {
+                Text("REWARDS")
+                    .font(.rounded(12, .heavy))
+                    .foregroundStyle(.white.opacity(0.75))
+                Spacer()
+                Text("\(unlocked) / \(Rewards.all.count) unlocked")
+                    .font(.rounded(12, .heavy))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.75))
+                    .accessibilityIdentifier("guide.rewards.count")
+            }
+            .padding(.horizontal, 4)
+            ForEach(showAll ? Rewards.all : Self.window(atLevel: level)) { reward in
                 row(reward)
             }
+            Button { withAnimation(Theme.snappy) { showAll.toggle() } } label: {
+                Label(showAll ? "Show less" : "Show all \(Rewards.all.count)", systemImage: showAll ? "chevron.up" : "chevron.down")
+                    .font(.rounded(14, .heavy))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(.white.opacity(0.16), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+            .accessibilityIdentifier("guide.rewards.toggle")
         }
     }
 

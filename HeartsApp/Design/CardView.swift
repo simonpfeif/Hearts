@@ -106,6 +106,12 @@ struct CardBackView: View {
         RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
             .fill(LinearGradient(colors: look.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay {
+                if look.pattern != .none {
+                    CardBackPattern(pattern: look.pattern, width: width)
+                        .clipShape(RoundedRectangle(cornerRadius: width * 0.16, style: .continuous))
+                }
+            }
+            .overlay {
                 if !plain {
                     Image(systemName: look.symbol)
                         .font(.system(size: width * 0.34))
