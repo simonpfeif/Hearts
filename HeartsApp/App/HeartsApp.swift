@@ -78,11 +78,13 @@ struct RootView: View {
     @State private var practiceSave: SavedGame? = GameStore.livePractice.load()
     @State private var progress = ProgressStore.live.load()
     private let prefs = Preferences()
+    private let ads = Ads.shared
 
     var body: some View {
         ZStack {
             if let game {
-                TableView(game: game, onExit: exitToHome, onPlayAgain: { newGame(lastMode) })
+                TableView(game: game, onExit: exitToHome,
+                          onPlayAgain: { ads.showIfDue { newGame(lastMode) } })
                     .id(ObjectIdentifier(game))
                     .transition(.move(edge: .bottom))
             } else {
@@ -103,6 +105,11 @@ struct RootView: View {
             }
         }
         .animation(Theme.bouncy, value: pendingNewGame)
+        // The stand-in full-screen ad (UI tests); Google's own covers everything by itself.
+        .overlay {
+            if ads.showingFakeInterstitial { FakeInterstitialView(ads: ads) }
+        }
+        .task { ads.start() }
         #if DEBUG
         .onAppear {
             // Debug launch arguments for screenshots/testing:
@@ -115,6 +122,10 @@ struct RootView: View {
                let division = Int(spec[1]), let lp = Int(spec[2]), let level = Int(spec[3]) {
                 progress.debugSet(rank: LeagueRank(league, division), lp: lp, level: level)
                 ProgressStore.live.save(progress)
+            }
+            // -adsGamesFinished 2: start past the ad-free first games (UI tests with -ads).
+            if let finished = AppEnvironment.value(after: "-adsGamesFinished").flatMap(Int.init) {
+                ads.debugSetGamesFinished(finished)
             }
             if args.contains("-continue") { continueGame(ranked: true); return }
             guard args.contains("-autostart") || args.contains("-autopilot") || args.contains("-autopass") else { return }
@@ -165,9 +176,11 @@ struct RootView: View {
         if prompt.forfeitsRanked {
             progress.recordForfeit()
             ProgressStore.live.save(progress)
+            // A forfeited game counts as finished, so starting over doesn't skip its ad.
+            ads.gameFinished()
         }
         if prompt.mode == .ranked { rankedSave = nil } else { practiceSave = nil }
-        newGame(prompt.mode)
+        ads.showIfDue { newGame(prompt.mode) }
     }
 
     private func continueGame(ranked: Bool) {
@@ -182,10 +195,11 @@ struct RootView: View {
         show(controller)
     }
 
+    /// Leaving the table: from a finished game, its full-screen ad (if due) comes first.
     private func exitToHome() {
         rankedSave = GameStore.live.load()
         practiceSave = GameStore.livePractice.load()
-        withAnimation(Theme.bouncy) { game = nil }
+        ads.showIfDue { withAnimation(Theme.bouncy) { game = nil } }
     }
 
     private func newGame(_ mode: GameMode, seed: UInt64? = nil) {
@@ -210,6 +224,8 @@ struct RootView: View {
     }
 
     private func show(_ controller: GameController) {
+        // Every finished game, ranked or practice, can bring a full-screen ad as you leave its results.
+        controller.onGameOver = { ads.gameFinished() }
         controller.onGameFinished = { state in
             let before = progress
             let update = progress.record(game: state)

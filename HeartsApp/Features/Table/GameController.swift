@@ -37,6 +37,8 @@ final class GameController {
     let ranked: Bool
     /// Called once when a ranked game ends: records it and returns what changed, for the results page.
     var onGameFinished: ((GameState) -> FinishedGame?)?
+    /// Called once when any game ends, ranked or practice (a debug autopilot game only when it records).
+    var onGameOver: (() -> Void)?
     /// What the finished game did to your league and level (ranked games only).
     private(set) var finishedGame: FinishedGame?
     var progressUpdate: ProgressUpdate? { finishedGame?.update }
@@ -122,6 +124,17 @@ final class GameController {
     private(set) var handReview: HandReview = .empty
     /// The state before the first card of the current hand.
     private var handStart: GameState?
+
+    // Hint nudge: a new player who sits on their first pass (or first play) of a game without doing
+    // anything sees the hint button pulse, the way the 2♣ does, so they don't get stuck.
+    /// Seconds of doing nothing before the nudge.
+    var hintNudgeDelay = AppEnvironment.hintNudgeDelay
+    /// You've done something on your first pass of this game (picked a card, asked for a hint).
+    private var startedFirstPass = false
+    /// You've played a card, or asked for a hint, on your turn in this game.
+    private var startedFirstPlay = false
+    /// The wait ran out on this decision (cleared when the next one begins).
+    private var nudgeDue = false
 
     /// Seconds between CPU plays.
     var cpuDelay: Double
@@ -327,6 +340,37 @@ final class GameController {
         rng = saved.rng
         handStart = saved.handStart
         lastHandResult = state.handHistory.last
+        // Only a game saved before your first pass or play still nudges.
+        let firstHand = state.handHistory.isEmpty
+        startedFirstPass = !firstHand || state.phase != .passing || state.passes[Self.you] != nil
+        startedFirstPlay = !firstHand || state.completedTricks.contains { $0.plays.contains { $0.seat == Self.you } }
+            || state.currentTrick?.plays.contains { $0.seat == Self.you } == true
+    }
+
+    /// Waiting on your first pass or first play of the game, with nothing done yet: the hint nudge
+    /// may start. Not when the 2♣ already pulses to show what to do, or a hint is on screen.
+    var awaitingFirstMove: Bool {
+        // Read every input first (see `isMyTurn`).
+        let coach = coachEnabled, passing = isPassing, myTurn = isMyTurn, twoOfClubs = mustLeadTwoOfClubs
+        let showing = hint != nil, fetching = isFetchingHint, pass = startedFirstPass, play = startedFirstPlay
+        let firstDecision = (passing && !pass) || (myTurn && !play && !twoOfClubs)
+        return coach && firstDecision && !showing && !fetching && autopilot == nil
+    }
+
+    /// The hint button pulses.
+    var nudgesHint: Bool {
+        let due = nudgeDue, waiting = awaitingFirstMove
+        return due && waiting
+    }
+
+    /// Waits `hintNudgeDelay` seconds, then starts the nudge if you're still waiting on your first
+    /// move. The table runs this whenever `awaitingFirstMove` turns on; a change cancels it.
+    func waitToNudgeHint() async {
+        nudgeDue = false
+        guard awaitingFirstMove else { return }
+        try? await Task.sleep(for: .seconds(hintNudgeDelay))
+        guard !Task.isCancelled, awaitingFirstMove else { return }
+        withAnimation(Theme.snappy) { nudgeDue = true }
     }
 
     /// Saves after every change; a finished game is removed so Home offers a fresh one.
@@ -418,6 +462,7 @@ final class GameController {
 
     func togglePass(_ card: Card) {
         guard isPassing else { return }
+        startedFirstPass = true
         if selectedPass.contains(card) {
             selectedPass.remove(card)
         } else if selectedPass.count < GameState.passCount {
@@ -538,6 +583,7 @@ final class GameController {
     /// Ask the coach what to play (or pass). Runs the search off the main thread.
     func requestHint() {
         guard canAskForHint else { return }
+        if isPassing { startedFirstPass = true } else { startedFirstPlay = true }
         if hint != nil { withAnimation(Theme.snappy) { hint = nil }; return } // tap again to dismiss
         #if DEBUG
         // UI tests: a fixed moon hint, since a real one needs a rare deal (`-demoMoonHint`).
@@ -584,6 +630,7 @@ final class GameController {
             if isMyTurn { flashToast(illegalReason(card)) }
             return
         }
+        startedFirstPlay = true
         launch {
             await self.perform(.play(seat: Self.you, card: card))
             await self.runCPUs()
@@ -713,7 +760,10 @@ final class GameController {
                 reviewFinishedHand()
                 if result.moonShooter != nil { buzz(.moon) }
             case .gameOver:
-                if ranked, autopilot == nil || autopilotRecordsProgress { finishedGame = onGameFinished?(state) }
+                if autopilot == nil || autopilotRecordsProgress {
+                    if ranked { finishedGame = onGameFinished?(state) }
+                    onGameOver?()
+                }
                 // Everything holds a moment, then the game's end gets its own moment.
                 await pause(Self.beforeGameOver)
                 await show(.gameOver(winners: state.winners))
@@ -751,8 +801,9 @@ final class GameController {
     private func flashToast(_ text: String) {
         withAnimation(Theme.snappy) { toast = text }
         Task {
-            // Reading time, so not sped up by timeScale.
-            try? await Task.sleep(for: .seconds(1.6))
+            // Reading time, so not sped up by timeScale. Longer under UI tests, which can take a
+            // moment to look on a busy machine.
+            try? await Task.sleep(for: .seconds(AppEnvironment.isUITest ? 5 : 1.6))
             if toast == text { withAnimation(Theme.snappy) { toast = nil } }
         }
     }

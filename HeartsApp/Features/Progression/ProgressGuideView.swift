@@ -51,6 +51,7 @@ struct ProgressGuideView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 // Each tab opens at its top.
                 .id(tab)
+                AdBanner()
             }
         }
         .accessibilityElement(children: .contain)

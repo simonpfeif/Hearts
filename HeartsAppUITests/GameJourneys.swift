@@ -122,4 +122,18 @@ final class GameJourneys: JourneyTestCase {
         waitFor(element("table.handInfo"))
         XCTAssertFalse(card("2-clubs").exists, "the ranked game, where the 2♣ was already played")
     }
+
+    /// After a finished game, leaving the results shows a full-screen ad, then Home (with its banner).
+    /// Never during play: no banner at the table.
+    func testAFinishedGameShowsAnAdOnTheWayOut() {
+        launch(extra: ["-ads", "-adsGamesFinished", "2", "-autopilot", "-record"])
+        XCTAssertFalse(element("ad.banner").exists, "no banner at the table")
+        let home = element("summary.home")
+        XCTAssertTrue(home.waitForExistence(timeout: 240), "the autopilot finishes the game")
+        home.tap()
+        XCTAssertTrue(waitFor(element("ad.interstitial")).exists, "a full-screen ad on the way out")
+        element("ad.close").tap()
+        XCTAssertTrue(waitFor(element("home.play")).exists, "then Home")
+        XCTAssertTrue(element("ad.banner").exists, "with a banner at the bottom")
+    }
 }

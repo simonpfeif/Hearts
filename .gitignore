@@ -38,3 +38,6 @@ debug/
 
 # Hint report copies of GitHub issues (testing only; the issues live on GitHub)
 Packages/HeartsEngine/Tests/HeartsEngineTests/HintReports/issue-*.md
+
+
+LAUNCH_CHECKLIST.md

@@ -84,6 +84,7 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 40)
                 .padding(.bottom, 24)
+                AdBanner()
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }

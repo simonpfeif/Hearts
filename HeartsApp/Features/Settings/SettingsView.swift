@@ -17,6 +17,7 @@ struct SettingsView: View {
     private let textScale = TextScale.shared
     private let deckStyle = DeckStyle.shared
     /// Opened from the table: rule changes wait for the next game, so say so.
+    private let ads = Ads.shared
     var inGame = false
     /// Your level, which decides the looks you can pick.
     var level: Int = ProgressStore.live.load().level
@@ -70,11 +71,32 @@ struct SettingsView: View {
                             ChoiceRow(title: "Shooting the moon", options: [(false, "+26 to others"), (true, "−26 to you")],
                                       selection: $moonSubtracts)
                         }
+                        // Required where ad consent is (EU/UK): a way to change it later.
+                        if ads.needsPrivacyOptions {
+                            SettingsCard("Ads") {
+                                Button { ads.presentPrivacyOptions() } label: {
+                                    HStack {
+                                        Text("Ad privacy choices")
+                                            .font(.rounded(16, .semibold))
+                                            .foregroundStyle(Theme.ink)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundStyle(Theme.ink.opacity(0.35))
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("settings.adPrivacy")
+                            }
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                // Menu screens only: no banner when Settings is opened from the table.
+                if !inGame { AdBanner(ads: ads) }
             }
         }
     }

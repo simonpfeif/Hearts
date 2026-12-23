@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		AA000000000000000000000A /* HeartsEngine in Frameworks */ = {isa = PBXBuildFile; productRef = AA000000000000000000000C /* HeartsEngine */; };
+		AA00000000000000000000A0 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = AA00000000000000000000A2 /* GoogleMobileAds */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -57,6 +58,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA000000000000000000000A /* HeartsEngine in Frameworks */,
+				AA00000000000000000000A0 /* GoogleMobileAds in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -118,6 +120,7 @@
 			name = Hearts;
 			packageProductDependencies = (
 				AA000000000000000000000C /* HeartsEngine */,
+				AA00000000000000000000A2 /* GoogleMobileAds */,
 			);
 			productName = Hearts;
 			productReference = AA0000000000000000000004 /* Hearts.app */;
@@ -199,6 +202,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				AA000000000000000000000B /* XCLocalSwiftPackageReference "Packages/HeartsEngine" */,
+				AA00000000000000000000A1 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AA0000000000000000000003 /* Products */;
@@ -331,6 +335,7 @@
 				DEVELOPMENT_TEAM = 97A58H6LU4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Hearts-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Hearts;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -358,6 +363,7 @@
 				DEVELOPMENT_TEAM = 97A58H6LU4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Hearts-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Hearts;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -493,11 +499,27 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		AA00000000000000000000A1 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.13.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		AA000000000000000000000C /* HeartsEngine */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = AA000000000000000000000B /* XCLocalSwiftPackageReference "Packages/HeartsEngine" */;
 			productName = HeartsEngine;
+		};
+		AA00000000000000000000A2 /* GoogleMobileAds */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA00000000000000000000A1 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */;
+			productName = GoogleMobileAds;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

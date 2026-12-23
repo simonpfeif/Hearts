@@ -23,6 +23,25 @@ final class CoachJourneys: JourneyTestCase {
         XCTAssertFalse(element("table.hintBubble").exists)
     }
 
+    /// A new player who sits on their first pass sees the hint button pulse; picking a card stops it.
+    func testSittingOnYourFirstPassPulsesTheHintButton() {
+        launch(extra: ["-hintNudgeDelay", "6"])
+        waitFor(element("home.play")).tap()
+        waitFor(element("table.pass"))
+        let hint = waitFor(element("table.hint"))
+        XCTAssertNotEqual(hint.value as? String, "suggested", "not straight away")
+        expectation(for: NSPredicate(format: "value == 'suggested'"), evaluatedWith: hint)
+        waitForExpectations(timeout: 15)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "hint-nudge"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        tapCard(card("J-diamonds"))
+        expectation(for: NSPredicate(format: "value != 'suggested'"), evaluatedWith: hint)
+        waitForExpectations(timeout: 5)
+    }
+
     /// Reported bug: select two cards, ask for a hint. The count must match the raised cards,
     /// and hinted-but-unselected cards must not look selected.
     func testHintWhileSelectingPassKeepsCountAndRaisedCardsInStep() {

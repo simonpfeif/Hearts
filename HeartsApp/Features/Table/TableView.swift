@@ -74,6 +74,8 @@ struct TableView: View {
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
+                    // Sitting on your first pass or play of the game: after a while the hint button pulses.
+                    .task(id: game.awaitingFirstMove) { await game.waitToNudgeHint() }
                 YouStrip(game: game)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 22)
@@ -808,10 +810,32 @@ struct HintButton: View {
             .frame(width: 44, height: 44)
             .background(Theme.gold, in: Circle())
             .shadow(color: Theme.gold.opacity(0.5), radius: 8)
+            .modifier(HintNudge(active: game.nudgesHint))
         }
         .disabled(game.isFetchingHint)
         .accessibilityLabel(game.hint == nil ? "Hint" : "Hide hint")
+        .accessibilityValue(game.nudgesHint ? "suggested" : "")
         .accessibilityIdentifier("table.hint")
+    }
+}
+
+/// Bobs and glows the hint button, like the 2♣ at the start of a game, when a new player has sat on
+/// their first move for a while: "stuck? ask the coach".
+struct HintNudge: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .phaseAnimator([false, true]) { view, up in
+                    view
+                        .scaleEffect(up ? 1.18 : 1)
+                        .offset(y: up ? -8 : 0)
+                        .shadow(color: Theme.gold.opacity(up ? 0.95 : 0.4), radius: up ? 18 : 8)
+                } animation: { _ in .easeInOut(duration: 0.55) }
+        } else {
+            content
+        }
     }
 }
 

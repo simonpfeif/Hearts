@@ -36,6 +36,12 @@ enum AppEnvironment {
         return isUITest ? 0.15 : 1
     }
 
+    /// Seconds of doing nothing on your first pass or play of a game before the hint button pulses.
+    /// UI tests shorten it with `-hintNudgeDelay 1`.
+    static var hintNudgeDelay: Double {
+        value(after: "-hintNudgeDelay").flatMap(Double.init) ?? 10
+    }
+
     /// TESTING ONLY (remove before release): the "Seems wrong?" flag on hints, which opens a GitHub
     /// issue. Shown in Xcode builds and TestFlight, never to App Store players.
     static let showsHintReports: Bool = {
@@ -43,6 +49,15 @@ enum AppEnvironment {
         return true
         #else
         return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }()
+
+    /// Installed from the App Store: not an Xcode build, not TestFlight. Real ads only here.
+    static let isAppStoreBuild: Bool = {
+        #if DEBUG
+        return false
+        #else
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent != "sandboxReceipt"
         #endif
     }()
 
