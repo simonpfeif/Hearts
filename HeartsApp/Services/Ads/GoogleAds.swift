@@ -30,9 +30,16 @@ enum AdUnits {
     var isReady: Bool { ConsentInformation.shared.canRequestAds && started }
 
     func start(onReady: @escaping @MainActor () -> Void) {
-        ConsentInformation.shared.requestConsentInfoUpdate(with: RequestParameters()) { [weak self] _ in
+        ConsentInformation.shared.requestConsentInfoUpdate(with: Self.consentParameters()) { [weak self] updateError in
             Task { @MainActor in
-                ConsentForm.loadAndPresentIfRequired(from: UIApplication.shared.topViewController) { _ in
+                #if DEBUG
+                let info = ConsentInformation.shared
+                print("[Ads] consent update: error=\(String(describing: updateError)) status=\(info.consentStatus.rawValue) form=\(info.formStatus.rawValue)")
+                #endif
+                ConsentForm.loadAndPresentIfRequired(from: UIApplication.shared.topViewController) { formError in
+                    #if DEBUG
+                    print("[Ads] consent form done: error=\(String(describing: formError)) status=\(ConsentInformation.shared.consentStatus.rawValue)")
+                    #endif
                     Task { @MainActor in
                         await Self.askToTrackIfNotAsked()
                         self?.startSDKIfAllowed(onReady: onReady)
@@ -49,6 +56,21 @@ enum AdUnits {
     private static func askToTrackIfNotAsked() async {
         guard ATTrackingManager.trackingAuthorizationStatus == .notDetermined else { return }
         _ = await ATTrackingManager.requestTrackingAuthorization()
+    }
+
+    /// DEBUG builds launched with `-consentEEA` act as if they're in Europe and forget earlier answers,
+    /// so the consent form shows every launch (the simulator counts as a test device).
+    private static func consentParameters() -> RequestParameters {
+        let parameters = RequestParameters()
+        #if DEBUG
+        if AppEnvironment.arguments.contains("-consentEEA") {
+            ConsentInformation.shared.reset()
+            let debug = DebugSettings()
+            debug.geography = .EEA
+            parameters.debugSettings = debug
+        }
+        #endif
+        return parameters
     }
 
     private func startSDKIfAllowed(onReady: @escaping @MainActor () -> Void) {
