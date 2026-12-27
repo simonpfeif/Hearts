@@ -89,10 +89,11 @@ struct MoonCoachTests {
             "Moon shots usually need the top hearts, and you didn't have the A♥.",
             "You ended up with 21 points.",
         ])
-        // Keeping the queen on tricks 2, 3 and 4 is one lesson, not three.
+        // Keeping the queen on tricks 2, 3 and 4 is one lesson, not three. It's pinned to trick 3: on trick 2,
+        // still going for the moon, the live coach rated keeping her fine; by trick 3 it didn't.
         #expect(review.insights.count == 1)
         let insight = try! #require(review.insights.first)
-        #expect(insight.trickNumber == 2)
+        #expect(insight.trickNumber == 3, "\(review.insights)")
         #expect(insight.better == .queenOfSpades)
         #expect(insight.pointsSaved == 13)
         #expect(insight.reason == "You have no diamonds, so dump the Q♠ on Kai! You'd probably have avoided taking the Q♠ (trick 5).")
@@ -108,9 +109,9 @@ struct MoonCoachTests {
         let early = try! #require(hints[2])
         #expect(early.cards == [.queenOfSpades])
         #expect(early.details.first == "Shooting the moon is very unlikely from here. The A♥ is still out.")
-        // Trick 11, right after Maya's A♥: the moon is off.
+        // Trick 11, right after Maya's A♥: the moon shot is over.
         let after = try! #require(hints[11])
-        #expect(after.details.first == "The moon is off: Maya took the A♥ and J♥ on trick 10. Now keep your points down.")
+        #expect(after.details.first == "You can't shoot the moon anymore: Maya took the A♥ and J♥ on trick 10. Now keep your points down.")
         // Never "go for the moon" in this hand.
         let toldToShoot = hints.values.contains { $0.reason.contains("go for the moon") || $0.reason.contains("strong enough to shoot") }
         #expect(!toldToShoot)
@@ -202,7 +203,7 @@ struct MoonCoachTests {
         #expect(Moon.endsThisTrick(state: state, seat: 0) == "you can't win this trick, and the Q♠ is in it")
         #expect(!Moon.isWorthConsidering(state: state, seat: 0))
         let h = hint(state)
-        #expect(h.details.first == "The moon is off: you can't win this trick, and the Q♠ is in it.", "\(h.details)")
+        #expect(h.details.first == "You can't shoot the moon anymore: you can't win this trick, and the Q♠ is in it.", "\(h.details)")
         #expect(!h.details.contains { $0.contains("unlikely") || $0.contains("long shot") })
     }
 

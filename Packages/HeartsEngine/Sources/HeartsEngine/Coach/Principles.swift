@@ -13,6 +13,7 @@ public enum PrincipleKind: String, Sendable, CaseIterable {
     case dumpHighHeart
     case voidShortSuit
     case winCleanTrickLast
+    case winHoldingQueen
     case duck
     case cashSafeHighCard
     case cantDuckPlayLow
@@ -314,6 +315,17 @@ public enum Principles {
         if freeFirstTrick, let top = options.filter({ !$0.isPenalty }).max(by: byRank), top.rank > winner.rank {
             found.append(Principle(kind: .winCleanTrickLast, cards: [top], priority: 65, tolerance: 1.5) { card in
                 "No points can be played on the first trick, so it's a free chance to get rid of a high \(lead.singular) like the \(card)."
+            })
+        }
+        // Holding the Q♠ yourself, nobody can drop it on your trick, so an early clean trick in another suit
+        // is a cheap one to win: a chance to get rid of a high card. Not once a player still to play is
+        // known to be out of the suit (they could throw a heart on it).
+        let later = (trick.plays.count + 1..<4).map { (trick.leader + $0) % 4 }
+        if tracker.hand.contains(.queenOfSpades), lead != .spades, lead != .hearts, !isLast, !freeFirstTrick,
+           points <= 0, !later.contains(where: { tracker.voids[$0].contains(lead) }),
+           let top = options.filter({ !$0.isPenalty }).max(by: byRank), top.rank > winner.rank {
+            found.append(Principle(kind: .winHoldingQueen, cards: [top], priority: 65) { card in
+                "You hold the Q♠, so nobody can drop it on you. Win with the \(card) to get rid of a high \(lead.singular) while this trick has no points."
             })
         }
         if let duck = ducks.max(by: byRank) {

@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import HeartsEngine
 
-/// Reports #7–#12 (GitHub issues), replayed from their positions (embedded in ReportedPositions.swift).
-@Suite("Reported hints #7–#12")
+/// Reports #7–#19 (GitHub issues), replayed from their positions (embedded in ReportedPositions.swift).
+@Suite("Reported hints #7–#19")
 struct ReportedHintTests {
     private let search = SearchBot(minSamples: 160, maxSamples: 160, timeBudget: nil)
 
@@ -68,6 +68,61 @@ struct ReportedHintTests {
         #expect(review.insights.allSatisfy { $0.reason.contains("probably") })
     }
 
+    /// #14: "the moon is off" was unclear; say plainly that you can't shoot the moon anymore.
+    @Test func endOfTheMoonIsSaidPlainly() throws {
+        let hint = try hint(14)
+        #expect(hint.details.contains("You can't shoot the moon anymore: you can't win this trick, and the 5♥ is in it."))
+        #expect(!hint.details.contains { $0.contains("moon is off") })
+    }
+
+    /// #15: the review blamed the 5♦ (trick 4) with hindsight, though the live coach recommended it.
+    @Test func reviewDoesNotContradictWhatTheCoachSaidAtTheTime() throws {
+        let r = try report(15)
+        let review = Coach.reviewHand(handStart: r.state, tricks: try #require(r.tricks), seat: r.seat, names: r.names)
+        #expect(!review.insights.contains { $0.trickNumber == 4 })
+    }
+
+    /// #16: holding the Q♠, nobody can drop it on you, so win the early diamond trick with the J♦.
+    @Test func holdingTheQueenWinTheEarlyCleanTrick() throws {
+        let hint = try hint(16)
+        #expect(hint.cards.first == Card(.jack, .diamonds))
+        #expect(hint.reason.hasPrefix("You hold the Q♠, so nobody can drop it on you."))
+    }
+
+    /// #17: a hand full of high cards: the safe pass stays the hint, with a moon pass as a bullet.
+    @Test func aStrongHandMentionsTheMoonPass() throws {
+        let r = try report(17)
+        var rng = SeededRNG(seed: 1)
+        let hint = try #require(Coach.passHint(state: r.state, seat: r.seat, rng: &rng))
+        #expect(Set(hint.cards) == [Card(.ace, .spades), Card(.king, .spades), Card(.ace, .clubs)])
+        let idea = try #require(hint.details.first { $0.hasPrefix("Moon idea:") })
+        #expect(idea.contains("keep the high ones"))
+        // An ordinary hand (few high cards) gets no moon idea.
+        let plain = GameState(seed: 2)
+        #expect(plain.phase == .passing)
+        let seat = try #require((0..<4).min { a, b in
+            plain.hands[a].filter { $0.rank >= .jack }.count < plain.hands[b].filter { $0.rank >= .jack }.count
+        })
+        let ordinary = try #require(Coach.passHint(state: plain, seat: seat, rng: &rng))
+        #expect(!ordinary.details.contains { $0.hasPrefix("Moon idea:") })
+    }
+
+    /// #18: the hint was a moon play, so it says so.
+    @Test func aMoonPlaySaysItsForTheMoon() throws {
+        let hint = try hint(18)
+        #expect(hint.reason.hasPrefix("Your hand is strong enough to shoot the moon."))
+        #expect(hint.reason.contains("draw out the Q♣"))
+    }
+
+    /// #19: going for the moon, lead a spade nobody can beat (from the top), not the 9♠ the 10♠ beats.
+    @Test func shootingTheMoonLeadFromTheTop() throws {
+        let hint = try hint(19)
+        #expect(hint.cards.first == Card(.ace, .spades))
+        #expect(!hint.cards.contains(Card(.nine, .spades)))
+        #expect(hint.reason.contains("Nobody can beat it, so you keep the lead and draw out everyone's spades."))
+        #expect(!hint.reason.contains("can't throw points"))
+    }
+
     // MARK: - The pieces
 
     @Test func aCardDumpedWhileVoidIsOnlyDumpedAgainInAReplay() {
@@ -98,3 +153,4 @@ struct ReportedHintTests {
         #expect(Coach.pointsText(r9.state, adding: Card(.king, .clubs)).text == "there are no points in it so far.")
     }
 }
+

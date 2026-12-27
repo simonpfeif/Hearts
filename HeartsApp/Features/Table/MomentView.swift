@@ -1,10 +1,12 @@
 import SwiftUI
 import HeartsEngine
 
-/// Full-screen celebrations for the big moments: the Q♠, hearts breaking, and the game ending. Purely visual: taps pass through.
+/// Full-screen celebrations for the big moments: the Q♠, hearts breaking, a moon shot, and the game ending.
+/// Purely visual: taps pass through.
 struct MomentView: View {
     let moment: GameController.Moment
     let players: [PlayerInfo]
+    var rules: RuleSet = .standard
 
     var body: some View {
         Group {
@@ -14,6 +16,11 @@ struct MomentView: View {
                             + (breaksHearts ? " · hearts can be led now" : ""))
             case let .heartsBroken(seat):
                 HeartsBrokenMoment(subtitle: subtitle(for: seat, verb: "played the first heart"))
+            case let .moon(shooter):
+                MoonMoment(title: Self.moonTitle(shooter, players: players),
+                           subtitle: Self.moonSubtitle(shooter, players: players, rules: rules))
+            case .polishMoon:
+                PolishMoonMoment()
             case let .gameOver(winners):
                 GameOverMoment(youWon: winners.contains(GameController.you),
                                subtitle: Self.winnerText(winners, players: players))
@@ -28,6 +35,20 @@ struct MomentView: View {
 
     private func subtitle(for seat: Int, verb: String) -> String {
         "\(players[seat].name) \(verb)"
+    }
+
+    /// "You shot the moon!" / "Leo shot the moon!"
+    static func moonTitle(_ shooter: Int, players: [PlayerInfo]) -> String {
+        shooter == GameController.you ? "You shot the moon!" : "\(players[shooter].name) shot the moon!"
+    }
+
+    /// What the moon does to the scores, under the table's rule.
+    static func moonSubtitle(_ shooter: Int, players: [PlayerInfo], rules: RuleSet) -> String {
+        let you = shooter == GameController.you
+        switch rules.moonStyle {
+        case .addToOthers: return you ? "+26 points to everyone else" : "+26 points to everyone else, you included"
+        case .subtractFromSelf: return you ? "26 points off your score" : "26 points off \(players[shooter].name)'s score"
+        }
     }
 
     /// "You win!", "Leo wins", "You and Leo share the win", "Leo and Kai share the win".
@@ -157,6 +178,147 @@ private struct QueenMoment: View {
         .onAppear {
             popped = true
             withAnimation(.easeOut(duration: 0.9)) { burst = true }
+        }
+    }
+}
+
+// MARK: - Shooting the moon
+
+/// The grandest moment: night falls over the table, stars come out, and the moon rises in a glow,
+/// with bursts of stars and hearts. Longer than the others (`GameController.moonDuration`).
+private struct MoonMoment: View {
+    let title: String
+    let subtitle: String
+    @State private var night = false
+    @State private var risen = false
+    /// The bursts appear only when they go off (not waiting, still, in the middle as the moon rises).
+    @State private var armed = false
+    @State private var burst = false
+    @State private var secondBurst = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Fixed sky positions (fractions of the screen), so the stars don't jump between redraws.
+    private static let stars: [(x: Double, y: Double, size: Double)] = (0..<26).map { i in
+        let a = Double((i * 7919) % 1000) / 1000, b = Double((i * 104_729) % 1000) / 1000
+        return (a, b * 0.9, i.isMultiple(of: 4) ? 14 : 8)
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.05, green: 0.04, blue: 0.2), Color(red: 0.13, green: 0.1, blue: 0.36),
+                                    .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+                .opacity(night ? 0.92 : 0)
+
+            GeometryReader { geo in
+                ForEach(Self.stars.indices, id: \.self) { i in
+                    let star = Self.stars[i]
+                    Image(systemName: "sparkle")
+                        .font(.system(size: star.size))
+                        .foregroundStyle(.white)
+                        .position(x: star.x * geo.size.width, y: star.y * geo.size.height)
+                        .opacity(night ? 1 : 0)
+                        .phaseAnimator([0.35, 1.0]) { view, glow in
+                            view.opacity(reduceMotion ? 0.8 : glow)
+                        } animation: { _ in .easeInOut(duration: 0.4 + Double(i % 5) * 0.15) }
+                        .animation(.easeIn(duration: 0.5).delay(Double(i % 6) * 0.06), value: night)
+                }
+            }
+            .ignoresSafeArea()
+
+            if armed {
+                ring(burst, size: 190)
+                ring(secondBurst, size: 150)
+                Shards(symbol: "star.fill", color: Theme.gold, count: 18, distance: 230, burst: burst)
+                Shards(symbol: "heart.fill", color: Theme.red, count: 12, distance: 170, burst: secondBurst)
+            }
+
+            VStack(spacing: 22) {
+                ZStack {
+                    Circle()
+                        .fill(RadialGradient(colors: [Theme.gold.opacity(0.55), .clear], center: .center,
+                                             startRadius: 30, endRadius: 140))
+                        .frame(width: 280, height: 280)
+                        .scaleEffect(risen ? 1 : 0.4)
+                    Image(systemName: "moon.stars.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 150, height: 150)
+                        .foregroundStyle(LinearGradient(colors: [.white, Theme.gold], startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing))
+                        .shadow(color: Theme.gold.opacity(0.9), radius: risen ? 30 : 0)
+                        .rotationEffect(.degrees(risen ? 0 : -30))
+                }
+                .offset(y: risen || reduceMotion ? 0 : 420)
+                MomentTitle(title: title, subtitle: subtitle, shown: risen)
+            }
+        }
+        .task {
+            withAnimation(.easeOut(duration: 0.45)) { night = true }
+            try? await Task.sleep(for: .seconds(0.25))
+            withAnimation(.spring(response: 0.75, dampingFraction: 0.72)) { risen = true }
+            guard !reduceMotion else { return }
+            try? await Task.sleep(for: .seconds(0.55))
+            armed = true
+            try? await Task.sleep(for: .seconds(0.02))
+            withAnimation(.easeOut(duration: 1.2)) { burst = true }
+            try? await Task.sleep(for: .seconds(0.5))
+            withAnimation(.easeOut(duration: 1.1)) { secondBurst = true }
+        }
+    }
+
+    private func ring(_ on: Bool, size: CGFloat) -> some View {
+        Circle()
+            .stroke(Theme.gold, lineWidth: 7)
+            .frame(width: size, height: size)
+            .scaleEffect(on ? 3.6 : 0.5)
+            .opacity(on ? 0 : 0.9)
+    }
+}
+
+/// You took 25 of the 26 points: the moon pops up, wobbles, and the one heart it needed falls away.
+/// The size of the hearts-broken moment, not the moon's grand one.
+private struct PolishMoonMoment: View {
+    @State private var popped = false
+    @State private var wobble = false
+    @State private var dropped = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            RadialGradient(colors: [Color(red: 0.12, green: 0.08, blue: 0.3).opacity(0.75), .black.opacity(0.15)],
+                           center: .center, startRadius: 40, endRadius: 420)
+                .ignoresSafeArea()
+
+            VStack(spacing: 18) {
+                ZStack {
+                    Image(systemName: "moon.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 112, height: 112)
+                        .foregroundStyle(LinearGradient(colors: [.white, Theme.gold], startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing))
+                        .shadow(color: Theme.gold.opacity(0.6), radius: 18)
+                        .rotationEffect(.degrees(wobble ? 10 : -10))
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(Theme.red)
+                        .offset(x: 52, y: dropped ? 150 : -30)
+                        .rotationEffect(.degrees(dropped ? 40 : 0))
+                        .opacity(dropped ? 0 : 1)
+                }
+                .frame(width: 150, height: 140)
+                .scaleEffect(popped ? 1 : 0.2)
+                MomentTitle(title: "Polish Moon!", subtitle: "You took 25 of the 26 points, one heart short", shown: popped)
+            }
+        }
+        .task {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.55)) { popped = true }
+            guard !reduceMotion else { return }
+            try? await Task.sleep(for: .seconds(0.3))
+            withAnimation(.easeInOut(duration: 0.12).repeatCount(4, autoreverses: true)) { wobble = true }
+            try? await Task.sleep(for: .seconds(0.35))
+            withAnimation(.easeIn(duration: 0.6)) { dropped = true }
         }
     }
 }

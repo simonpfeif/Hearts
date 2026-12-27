@@ -195,9 +195,9 @@ struct ViewRenderingTests {
     @Test func topBarSidesMatch() {
         #expect(TableView.sideWidth == 2 * TopBarIcon.size + TableView.barSpacing)
         render(TopBarIcon(systemName: "list.number"))
-        #expect(TableView.handInfoLabel(handNumber: 0, direction: .left) == "Hand 1, pass left")
-        #expect(TableView.handInfoLabel(handNumber: 2, direction: .across) == "Hand 3, pass across")
-        #expect(TableView.handInfoLabel(handNumber: 3, direction: .hold) == "Hand 4, no passing")
+        // Just the hand: who you pass to is on the pass button and their seat.
+        #expect(TableView.handInfoLabel(handNumber: 0) == "Hand 1")
+        #expect(TableView.handInfoLabel(handNumber: 3) == "Hand 4")
     }
 
     /// The trick area holds a card toward each seat (it may give up some height on a small phone, but

@@ -90,7 +90,7 @@ struct TableView: View {
             PassFlightView(game: game, handFrame: handFrame)
 
             if let moment = game.moment {
-                MomentView(moment: moment, players: game.players)
+                MomentView(moment: moment, players: game.players, rules: game.state.rules)
                     .transition(.opacity)
             }
 
@@ -164,20 +164,16 @@ struct TableView: View {
             }
             .frame(width: Self.sideWidth)
 
-            // The long form when it fits; on a small phone with Large text, "Across" instead of "Pass
-            // across" (rather than shrinking the text).
-            ViewThatFits(in: .horizontal) {
-                handInfo(short: false)
-                handInfo(short: true)
-                handInfo(short: true).minimumScaleFactor(0.7)
-            }
+            // Just the hand: who you pass to is on the pass button and their seat, not repeated up here.
+            Text("Hand \(game.state.handNumber + 1)")
+                .minimumScaleFactor(0.7)
             .font(.rounded(14, .semibold))
             .lineLimit(1)
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Self.handInfoLabel(handNumber: game.state.handNumber, direction: game.state.passDirection))
+            .accessibilityLabel(Self.handInfoLabel(handNumber: game.state.handNumber))
             .accessibilityIdentifier("table.handInfo")
 
             HStack(spacing: Self.barSpacing) {
@@ -205,30 +201,9 @@ struct TableView: View {
     static let barSpacing: CGFloat = 4
     static let sideWidth = 2 * TopBarIcon.size + barSpacing
 
-    /// "Hand 3 · ↑ Pass across" (or "Across" when `short`).
-    private func handInfo(short: Bool) -> some View {
-        let direction = game.state.passDirection
-        let pass = direction == .hold ? "Hold" : short ? direction.rawValue.capitalized : "Pass \(direction.rawValue)"
-        return HStack(spacing: 6) {
-            Text("Hand \(game.state.handNumber + 1)")
-            Text("·").opacity(0.6)
-            Image(systemName: passIcon)
-            Text(pass)
-        }
-    }
-
-    /// What VoiceOver reads for the status: "Hand 3, pass across".
-    static func handInfoLabel(handNumber: Int, direction: PassDirection) -> String {
-        "Hand \(handNumber + 1), " + (direction == .hold ? "no passing" : "pass \(direction.rawValue)")
-    }
-
-    private var passIcon: String {
-        switch game.state.passDirection {
-        case .left: "arrow.left"
-        case .right: "arrow.right"
-        case .across: "arrow.up"
-        case .hold: "hand.raised.fill"
-        }
+    /// What VoiceOver reads for the status: "Hand 3".
+    static func handInfoLabel(handNumber: Int) -> String {
+        "Hand \(handNumber + 1)"
     }
 
     @ViewBuilder private var statusArea: some View {
@@ -249,12 +224,14 @@ struct TableView: View {
             Button {
                 game.confirmPass()
             } label: {
-                Label("Pass \(game.selectedPass.count)/3", systemImage: passIcon)
+                Text(game.passButtonTitle)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
             .buttonStyle(PillButtonStyle(color: game.selectedPass.count == 3 ? Theme.red : .white.opacity(0.25)))
             .disabled(game.selectedPass.count < 3)
             .accessibilityIdentifier("table.pass")
-            .padding(.horizontal, 80)
+            .padding(.horizontal, 64)
             .transition(.scale.combined(with: .opacity))
         } else {
             Text(game.statusText)
@@ -290,6 +267,8 @@ struct SeatView: View {
     let game: GameController
 
     private var isTurn: Bool { game.state.turn == player.id }
+    /// This player gets the three cards you're picking.
+    private var getsYourPass: Bool { game.passRecipient == player.id }
 
     var body: some View {
         VStack(spacing: 4) {
@@ -302,10 +281,11 @@ struct SeatView: View {
             .overlay {
                 Circle()
                     .strokeBorder(Theme.gold, lineWidth: 3)
-                    .opacity(isTurn ? 1 : 0)
-                    .scaleEffect(isTurn ? 1.12 : 1)
+                    .opacity(isTurn || getsYourPass ? 1 : 0)
+                    .scaleEffect(isTurn || getsYourPass ? 1.12 : 1)
             }
             .animation(Theme.bouncy, value: isTurn)
+            .animation(Theme.bouncy, value: getsYourPass)
 
             // Scores are on the scoreboard (top bar), not under each player.
             Text(player.name)
@@ -313,8 +293,24 @@ struct SeatView: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            HaulChips(haul: game.haul(for: player.id))
-                .frame(height: 20)
+            // While you pass nobody has taken anything, so the chips' place says who gets your cards.
+            Group {
+                if getsYourPass {
+                    // A little wider than the seat if it needs to be (there's room even at the screen's edge).
+                    Text("Gets your cards")
+                        .font(.rounded(11, .bold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Theme.gold, in: Capsule())
+                        .frame(width: 84)
+                        .transition(.scale.combined(with: .opacity))
+                } else {
+                    HaulChips(haul: game.haul(for: player.id))
+                }
+            }
+            .frame(height: 20)
         }
         .frame(width: 84)
         // Its full height always: on a short screen the trick area gives up room, not the name.

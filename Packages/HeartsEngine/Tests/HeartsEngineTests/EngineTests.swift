@@ -259,4 +259,22 @@ private func trick(leader: Int, _ cards: [Card]) -> Trick {
         let data = try JSONEncoder().encode(state)
         #expect(try JSONDecoder().decode(GameState.self, from: data) == state)
     }
+
+    /// The same three cards, in any order, make the same game (passes are often picked from a Set,
+    /// whose order changes between runs; the bots read them in order).
+    @Test func passOrderDoesNotChangeTheGame() throws {
+        func game(reversed: Bool) throws -> GameState {
+            var state = GameState(seed: 9)
+            for seat in 0..<4 {
+                let picks = Array(state.hands[seat].suffix(3))
+                try state.apply(.pass(seat: seat, cards: reversed ? picks.reversed() : picks))
+            }
+            Rollout.finishHand(&state)
+            return state
+        }
+        let a = try game(reversed: false), b = try game(reversed: true)
+        #expect(a.passes == b.passes)
+        #expect(a.received == b.received)
+        #expect(a == b)
+    }
 }

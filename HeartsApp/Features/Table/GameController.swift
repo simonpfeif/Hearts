@@ -56,11 +56,15 @@ final class GameController {
     private(set) var lastHandResult: HandResult?
     private(set) var toast: String?
 
-    /// A big moment shown full-screen: the Q♠ landing, hearts breaking, or the game ending.
+    /// A big moment shown full-screen: the Q♠ landing, hearts breaking, a moon shot, or the game ending.
     struct Moment: Identifiable, Equatable {
         enum Kind: Equatable {
             case queen(playedBy: Int, breaksHearts: Bool)
             case heartsBroken(by: Int)
+            /// Someone took every point: the hand's grand finale, before the scorecard.
+            case moon(shooter: Int)
+            /// You took 25 of the 26 points: missed the moon by one heart.
+            case polishMoon
             case gameOver(winners: [Int])
         }
         let id = UUID()
@@ -87,6 +91,8 @@ final class GameController {
     /// hand's moments, before the results page.
     static let beforeGameOver = 0.6
     static let gameOverDuration = 2.4
+    /// A moon shot is the biggest moment of all, so it stays up the longest.
+    static let moonDuration = 3.2
     // The pass: slower and softer than a card play, so you can follow every pile.
     static let passGather = 0.75
     static let passHold = 0.45
@@ -251,6 +257,21 @@ final class GameController {
         state.phase == .playing && state.passDirection == .hold && state.completedTricks.isEmpty
             && state.currentTrick?.plays.isEmpty == true && (autopilot == nil || autopilotPassOnly)
     }
+    /// Who gets your three cards (nil on a no-pass hand, or once you've passed). Named on the pass button
+    /// and marked on their seat: clearer than "left", "right" or an arrow.
+    var passRecipient: Int? {
+        let passing = isPassing, direction = state.passDirection
+        guard passing, direction != .hold else { return nil }
+        return direction.target(from: Self.you)
+    }
+
+    /// "Pass to Maya · 1/3", then "Pass to Maya" once three cards are picked.
+    var passButtonTitle: String {
+        let name = passRecipient.map { players[$0].name } ?? ""
+        let picked = selectedPass.count
+        return picked == GameState.passCount ? "Pass to \(name)" : "Pass to \(name) · \(picked)/\(GameState.passCount)"
+    }
+
     var isPassing: Bool {
         let phase = state.phase, passed = state.passes[Self.you] != nil, busy = isBusy
         return phase == .passing && !passed && !busy
@@ -306,7 +327,7 @@ final class GameController {
     var statusText: String {
         switch state.phase {
         case .passing:
-            isPassing ? "Pick 3 cards to pass \(state.passDirection.rawValue)" : "Passing…"
+            isPassing ? "Pick 3 cards to pass to \(passRecipient.map { players[$0].name } ?? "")" : "Passing…"
         case .playing:
             if awaitingHoldStart {
                 "No passing this round"
@@ -590,7 +611,7 @@ final class GameController {
         if AppEnvironment.arguments.contains("-demoMoonHint") {
             withAnimation(Theme.bouncy) {
                 hint = Hint(cards: [], reason: "Your hand is strong enough to shoot the moon. Lead the 9♠ now, while everyone still has spades and can't throw points on it.",
-                            details: ["If anyone else takes a point card, the moon is off. Then switch back to avoiding points."])
+                            details: ["If anyone else takes a point card, you can't shoot the moon anymore. Then switch back to avoiding points."])
             }
             return
         }
@@ -758,7 +779,12 @@ final class GameController {
             case .handScored(let result):
                 lastHandResult = result
                 reviewFinishedHand()
-                if result.moonShooter != nil { buzz(.moon) }
+                // The last trick has been swept away: the moon (or the near miss) plays before the scorecard.
+                if let shooter = result.moonShooter {
+                    await show(.moon(shooter: shooter))
+                } else if Self.points(takenBy: Self.you, in: state.completedTricks) == 25 {
+                    await show(.polishMoon)
+                }
             case .gameOver:
                 if autopilot == nil || autopilotRecordsProgress {
                     if ranked { finishedGame = onGameFinished?(state) }
@@ -773,12 +799,23 @@ final class GameController {
         }
     }
 
+    /// Hearts (1 each) and the Q♠ (13) in the tricks `seat` won: how close they came to the moon.
+    static func points(takenBy seat: Int, in tricks: [Trick]) -> Int {
+        tricks.filter { $0.isComplete && $0.winner == seat }.flatMap(\.cards).reduce(0) { total, card in
+            total + (card.suit == .hearts ? 1 : card == .queenOfSpades ? 13 : 0)
+        }
+    }
+
     /// Shows a big moment and holds the whole game while it plays (no CPU plays, no trick pickup),
     /// so it isn't lost under the next card and the trick is still there to read afterwards.
     private func show(_ kind: Moment.Kind) async {
-        let isGameOver = if case .gameOver = kind { true } else { false }
+        // The hand's end (the moon, the game) comes after the last trick is swept: no card to wait for.
+        let afterTheHand = switch kind {
+        case .gameOver, .moon, .polishMoon: true
+        default: false
+        }
         // Let the card land in the trick first, so you see what was played.
-        if !isGameOver { await pause(Self.momentLead) }
+        if !afterTheHand { await pause(Self.momentLead) }
         let next = Moment(kind: kind)
         lastMoment = kind
         withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
@@ -787,10 +824,16 @@ final class GameController {
         }
         switch kind {
         case .queen: buzz(.queen)
-        case .heartsBroken: buzz(.heartsBroken)
+        case .heartsBroken, .polishMoon: buzz(.heartsBroken)
+        case .moon: buzz(.moon)
         case .gameOver: buzz(.gameOver)
         }
-        await pause(isGameOver ? Self.gameOverDuration : Self.momentDuration)
+        let duration = switch kind {
+        case .gameOver: Self.gameOverDuration
+        case .moon: Self.moonDuration
+        default: Self.momentDuration
+        }
+        await pause(duration)
         if moment?.id == next.id {
             withAnimation(.easeOut(duration: Self.momentFade)) { moment = nil }
         }

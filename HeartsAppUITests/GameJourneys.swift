@@ -15,8 +15,11 @@ final class GameJourneys: JourneyTestCase {
         playOutHand()
         element("summary.nextHand").tap()
         waitFor(element("table.pass"))
-        XCTAssertTrue(element("table.handInfo").label.contains("Hand 2"))
-        XCTAssertTrue(element("table.handInfo").label.contains("right"))
+        XCTAssertEqual(element("table.handInfo").label, "Hand 2")
+        // Hand 2 passes right: the button names that player, and their seat says it gets your cards.
+        XCTAssertTrue(element("table.pass").label.hasPrefix("Pass to "), element("table.pass").label)
+        XCTAssertTrue(element("seat.3").label.contains("Gets your cards"), element("seat.3").label)
+        XCTAssertFalse(element("seat.1").label.contains("Gets your cards"))
 
         // The scoreboard now has a row for the hand just played.
         element("table.scoreboard").tap()

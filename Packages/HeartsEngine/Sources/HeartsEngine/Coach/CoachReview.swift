@@ -47,6 +47,15 @@ extension Coach {
     /// same order, wherever those are still legal; only when a seat has no such card does a simple
     /// policy choose. So a choice is judged by what it would have changed in *this* hand, and your
     /// real play is judged by your real result.
+    /// Would the live coach, seeing only your cards at the time, have rated `card` about as good as its
+    /// best? Same search as the hints, on fixed deals so a review always reads the same.
+    static func playedCardLookedFine(_ card: Card, state: GameState, seat: Int, seed: UInt64) -> Bool {
+        var rng = SeededRNG(seed: seed)
+        let analysis = SearchBot(minSamples: 80, maxSamples: 80, timeBudget: nil)
+            .analyze(state: state, seat: seat, rng: &rng, shooter: Moon.threat(state: state, against: seat))
+        return analysis.closeToBest().contains { $0.card == card }
+    }
+
     public static func reviewHand(handStart: GameState, tricks: [Trick], seat: Int, names: [String],
                                   threshold: Int = 3, limit: Int = 3) -> HandReview {
         let rules = handStart.rules
@@ -100,7 +109,12 @@ extension Coach {
                             let pa = a.result.scoreDeltas[seat], pb = b.result.scoreDeltas[seat]
                             if pa != pb { return pa < pb }
                             return Principles.score(a.card, in: principles) > Principles.score(b.card, in: principles)
-                        }), mine - best.result.scoreDeltas[seat] >= threshold {
+                        }), mine - best.result.scoreDeltas[seat] >= threshold,
+                           // A lesson you could have learned: not when the live coach, seeing only your own
+                           // cards, would have called your card fine (hindsight only, and it would
+                           // contradict the hint you got). Moon chances are hindsight on purpose.
+                           best.result.moonShooter == seat
+                            || !playedCardLookedFine(play.card, state: state, seat: seat, seed: UInt64(index + 1)) {
                             let outcome = outcomeText(actual: (actual, tricks), alternative: (best.result, best.tricks),
                                                       seat: seat, names: names, rules: rules)
                             let why = Principles.strongest(for: best.card, in: principles)?.reason(for: best.card)

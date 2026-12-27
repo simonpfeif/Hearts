@@ -169,7 +169,9 @@ public struct GameState: Codable, Hashable, Sendable {
               cards.allSatisfy(hands[seat].contains)
         else { throw .invalidPass }
 
-        passes[seat] = cards
+        // Sorted, so the same three cards always make the same game: callers often pick them from a Set,
+        // whose order changes from run to run, and the bots' card tracking reads passes in order.
+        passes[seat] = cards.sorted()
         var events: [GameEvent] = [.passSubmitted(seat: seat)]
         guard passes.allSatisfy({ $0 != nil }) else { return events }
 

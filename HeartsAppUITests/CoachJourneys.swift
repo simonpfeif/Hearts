@@ -55,14 +55,14 @@ final class CoachJourneys: JourneyTestCase {
         for i in 0..<hand.count { let c = hand.element(boundBy: i); resting[c.identifier] = c.frame.minY }
         tapCard(card("J-diamonds"))
         tapCard(card("9-spades"))
-        XCTAssertEqual(element("table.pass").label, "Pass 2/3")
+        XCTAssertTrue(element("table.pass").label.hasSuffix("· 2/3"), element("table.pass").label)
 
         let hint = waitFor(element("table.hint"))
         expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: hint)
         waitForExpectations(timeout: 5)
         hint.tap()
         waitFor(element("table.hintBubble"), timeout: 15)
-        XCTAssertEqual(element("table.pass").label, "Pass 2/3", "asking for a hint must not change your selection")
+        XCTAssertTrue(element("table.pass").label.hasSuffix("· 2/3"), "asking for a hint must not change your selection")
 
         for i in 0..<hand.count {
             let c = hand.element(boundBy: i)
@@ -73,7 +73,7 @@ final class CoachJourneys: JourneyTestCase {
 
         // Deselecting brings the card back down, hint or not.
         tapCard(card("9-spades"))
-        XCTAssertEqual(element("table.pass").label, "Pass 1/3")
+        XCTAssertTrue(element("table.pass").label.hasSuffix("· 1/3"), element("table.pass").label)
         let deadline = Date().addingTimeInterval(3)
         let nine = resting["hand.9-spades"] ?? 0
         while card("9-spades").frame.minY < nine - 1 && Date() < deadline { usleep(100_000) }

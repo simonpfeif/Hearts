@@ -84,7 +84,9 @@ public enum Coach {
         let principles = Principles.detect(state: state, seat: seat, names: names)
 
         var moonLine: SearchAnalysis?
-        if Moon.isWorthConsidering(state: state, seat: seat) {
+        // Also when the search's own favorite already shoots the moon most of the time: then the hint is a
+        // moon play and should say so, not pass it off as dodging points.
+        if Moon.isWorthConsidering(state: state, seat: seat) || analysis.best.ownMoon >= 0.5 {
             let moon = search.analyze(state: state, seat: seat, rng: &moonRNG, shooter: seat)
             if let hint = moonHint(moon, normal: analysis, state: state, seat: seat) { return hint }
             moonLine = moon
@@ -252,7 +254,9 @@ public enum Coach {
     static func equivalents(of card: Card, among options: [Card], state: GameState) -> [Card] {
         let special: (Card) -> Bool = { $0 == .queenOfSpades || ($0 == .jackOfDiamonds && state.rules.jackOfDiamonds) }
         guard !special(card) else { return [card] }
-        let gone = Set(state.completedTricks.flatMap(\.cards))
+        // A card between them in your own hand doesn't separate them either (your Q♠ between J♠ and K♠).
+        let held = state.turn.map { Set(state.hands[$0]) } ?? []
+        let gone = Set(state.completedTricks.flatMap(\.cards)).union(held)
         let suit = options.filter { $0.suit == card.suit && !special($0) }.sorted()
         func touching(_ a: Card, _ b: Card) -> Bool {
             let lo = min(a.rank.rawValue, b.rank.rawValue), hi = max(a.rank.rawValue, b.rank.rawValue)
@@ -270,7 +274,12 @@ public enum Coach {
         let picks = SolidBot().choosePass(state: state, seat: seat, rng: &rng)
         let hand = state.hands[seat]
         let ordered = picks.sorted { $0.suit != $1.suit ? $0.suit > $1.suit : $0.rank > $1.rank }
-        return Hint(cards: picks, reason: "Pass the \(listed(ordered)).", details: passReasons(ordered, hand: hand))
+        var details = passReasons(ordered, hand: hand)
+        // A strong hand: the safe pass stays the hint, with the moon pass as an idea beside it.
+        if let moon = moonPass(state: state, seat: seat, rng: &rng), Set(moon.cards) != Set(picks) {
+            details.append(moonPassIdea(moon.cards))
+        }
+        return Hint(cards: picks, reason: "Pass the \(listed(ordered)).", details: details)
     }
 
     /// One bullet per idea: the Q♠ and high spades on their own, cards that empty a suit together.

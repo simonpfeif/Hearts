@@ -31,7 +31,17 @@ struct GameControllerTests {
         #expect(game.state.phase == .passing)
         #expect(game.isPassing)
         #expect(game.state.passes[1...].allSatisfy { $0 != nil })
-        #expect(game.statusText == "Pick 3 cards to pass left")
+        #expect(game.statusText == "Pick 3 cards to pass to \(game.players[1].name)")
+        // Who gets your cards, by name, not "left" or an arrow.
+        #expect(game.passRecipient == 1)
+        #expect(game.passButtonTitle == "Pass to \(game.players[1].name) · 0/3")
+        for card in game.myHand.prefix(2) { game.togglePass(card) }
+        #expect(game.passButtonTitle == "Pass to \(game.players[1].name) · 2/3")
+        game.togglePass(game.myHand[2])
+        #expect(game.passButtonTitle == "Pass to \(game.players[1].name)")
+        game.confirmPass()
+        #expect(game.passRecipient == nil) // passed: nobody is marked any more
+        await game.settle()
     }
 
     // MARK: - Passing
@@ -273,7 +283,8 @@ struct GameControllerTests {
         #expect(!game.showHandSummary)
         #expect(game.state.handNumber == 1)
         #expect(game.isPassing)
-        #expect(game.statusText == "Pick 3 cards to pass right")
+        #expect(game.statusText == "Pick 3 cards to pass to \(game.players[3].name)")
+        #expect(game.passRecipient == 3)
         #expect(game.recentlyReceived.isEmpty)
     }
 
@@ -485,7 +496,9 @@ struct GameControllerTests {
         // A whole hand: every buzz is one of the three big moments, and each happens at most once.
         #expect(ordinary.buzzes.allSatisfy { [.queen, .heartsBroken, .moon].contains($0) })
         #expect(ordinary.buzzes.filter { $0 == .queen }.count <= 1)
-        #expect(ordinary.buzzes.filter { $0 == .heartsBroken }.count <= 1)
+        // Hearts breaking buzzes once; a Polish moon (25 points) at the end shares that buzz.
+        let polish = ordinary.lastMoment == .polishMoon ? 1 : 0
+        #expect(ordinary.buzzes.filter { $0 == .heartsBroken }.count <= 1 + polish)
 
         let queen = onlyPenaltyCards()
         queen.start()

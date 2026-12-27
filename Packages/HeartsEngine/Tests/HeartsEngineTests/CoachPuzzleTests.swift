@@ -197,7 +197,7 @@ struct CoachPuzzleTests {
         for seed: UInt64 in [1, 2, 3] {
             let h = hint(state, seed: seed)
             #expect(!h.reason.contains("moon"), "\(h.reason)")
-            #expect(!h.details.contains { $0.contains("moon is off") }, "\(h.details)")
+            #expect(!h.details.contains { $0.contains("shoot the moon anymore") }, "\(h.details)")
         }
         var rng = SeededRNG(seed: 1)
         let moon = search.analyze(state: state, seat: 0, rng: &rng, shooter: 0)

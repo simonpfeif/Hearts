@@ -12,6 +12,65 @@ public struct PassReview: Hashable, Sendable {
 }
 
 extension Coach {
+    /// A pass for a moon shot, when your hand is strong enough to consider one: three of your lowest
+    /// cards, keeping the high ones. Each candidate is tried on the same sampled deals (the others'
+    /// cards, and their passes), played out with you going for the moon; the one that shoots most often
+    /// wins, if it does so in at least `minOdds` of the deals. Nil for an ordinary hand.
+    static func moonPass(state: GameState, seat: Int, rng: inout SeededRNG, samples: Int = 80,
+                         minOdds: Double = 0.35) -> (cards: [Card], odds: Double)? {
+        let hand = state.hands[seat]
+        guard state.phase == .passing, hand.count == 13, hand.filter({ $0.rank >= .jack }).count >= 6 else { return nil }
+        // Your four lowest cards (never the Q♠: a shooter needs it). Ties: the shorter suit first.
+        let length = { (suit: Suit) in hand.filter { $0.suit == suit }.count }
+        let low = hand.filter { $0 != .queenOfSpades }.sorted {
+            $0.rank != $1.rank ? $0.rank < $1.rank : length($0.suit) < length($1.suit)
+        }.prefix(4)
+        var candidates: [[Card]] = []
+        for a in low.indices { for b in low.indices where b > a { for c in low.indices where c > b {
+            candidates.append([low[a], low[b], low[c]])
+        } } }
+
+        // The same deals for every candidate. The others pass before seeing yours, so their passes are fixed per deal.
+        let unseen = Card.fullDeck.filter { !hand.contains($0) }
+        var worlds: [GameState] = []
+        var theirPasses: [[[Card]]] = []
+        for _ in 0..<samples {
+            var deck = unseen.shuffled(using: &rng)
+            var hands = state.hands
+            for other in 0..<4 where other != seat {
+                hands[other] = Array(deck.prefix(13))
+                deck.removeFirst(13)
+            }
+            var world = state
+            world.debugSetHands(hands, skipPassing: false)
+            worlds.append(world)
+            theirPasses.append((0..<4).map { other in
+                other == seat ? [] : SolidBot().choosePass(state: world, seat: other, rng: &rng)
+            })
+        }
+        var best: (cards: [Card], odds: Double)?
+        for pass in candidates {
+            var shots = 0
+            for (world, passes) in zip(worlds, theirPasses) {
+                var sim = world
+                try! sim.apply(.pass(seat: seat, cards: pass))
+                for other in 0..<4 where other != seat { try! sim.apply(.pass(seat: other, cards: passes[other])) }
+                Rollout.finishHand(&sim, shooter: seat)
+                if sim.handHistory.last?.moonShooter == seat { shots += 1 }
+            }
+            let odds = Double(shots) / Double(samples)
+            if odds > (best?.odds ?? -1) { best = (pass, odds) }
+        }
+        guard let best, best.odds >= minOdds else { return nil }
+        return best
+    }
+
+    /// The pass hint's extra bullet for a strong hand: how to pass for the moon instead.
+    static func moonPassIdea(_ pass: [Card]) -> String {
+        let ordered = pass.sorted { $0.suit != $1.suit ? $0.suit > $1.suit : $0.rank > $1.rank }
+        return "Moon idea: your hand is full of high cards. To try shooting the moon instead, pass the \(listed(ordered)) and keep the high ones. It's risky: if someone else takes a point, you'll be stuck with a lot of them."
+    }
+
     /// A passed card this low (8 or under) did little for you…
     static let lowPassRank = Rank.eight
     /// …unless it left you with at most this many cards of its suit (short-suiting yourself).

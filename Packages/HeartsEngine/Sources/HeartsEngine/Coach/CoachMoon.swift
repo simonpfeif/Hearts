@@ -13,12 +13,22 @@ extension Coach {
         let clearlyBetter = best.value <= normal.best.value - moonMargin
         let shootingAnyway = normal.best.ownMoon >= 0.5 && best.value <= normal.best.value + 0.5
         guard best.ownMoon >= moonMinOdds, clearlyBetter || shootingAnyway else { return nil }
-        // Among cards the moon line rates alike, the one that shoots most often.
-        let pick = moon.closeToBest().max { a, b in
+        let options = state.legalPlays(for: seat)
+        // Among cards the moon line rates alike, the one that shoots most often. A card that is sure to
+        // win the trick beats one that only might (the 9♠ when the 10♠ is still out), as long as it shoots
+        // nearly as often: that's the play a player can follow ("lead from the top"), and the search's
+        // edge for the riskier card is usually noise.
+        let close = moon.closeToBest()
+        let mostOften = close.map(\.ownMoon).max() ?? 0
+        let sure = moon.cards.filter { certainlyWins($0.card, state: state) && $0.ownMoon >= mostOften - 0.1
+            && $0.value - best.value <= 3 }
+        let pool = sure.isEmpty ? close : sure
+        let top = pool.max { a, b in
             a.ownMoon != b.ownMoon ? a.ownMoon < b.ownMoon : a.value > b.value
         }!
-        let options = state.legalPlays(for: seat)
-        let group = equivalents(of: pick.card, among: options, state: state)
+        // Cards that play alike are shown highest first: "lead the A♠", not the J♠ that happens to equal it.
+        let group = equivalents(of: top.card, among: options, state: state).sorted { $0.rank > $1.rank }
+        let pick = moon.cards.first { $0.card == group[0] } ?? top
 
         // Kept short: the reason already says go for it (the app explains what the moon is on tap).
         // Only a real gamble earns a word about the odds, in the reason itself. No figures: against
@@ -32,7 +42,7 @@ extension Coach {
             details.append("The \(listed(others)) \(others.count == 1 ? "works" : "work") exactly the same.")
         }
         if !certain {
-            details.append("If anyone else takes a point card, the moon is off. Then switch back to avoiding points.")
+            details.append("If anyone else takes a point card, you can't shoot the moon anymore. Then switch back to avoiding points.")
         }
         return Hint(cards: [pick.card] + group.filter { $0 != pick.card }, reason: reason, details: details)
     }
@@ -43,14 +53,20 @@ extension Coach {
         let opener = taken > 0 ? "You've taken every point so far, so go for the moon!"
                                : "Your hand is strong enough to shoot the moon."
         guard let trick = state.currentTrick, let lead = trick.leadSuit, let winner = TrickMath.winningCard(trick) else {
-            if MoonPolicy.isBoss(card, state: state, seat: seat) {
-                let pull = card.suit == .hearts ? " so it pulls in everyone's hearts" : " so you keep the lead"
-                return "\(opener) Lead the \(card). Nobody can beat it,\(pull)."
-            }
             let tracker = CardTracker(state: state, seat: seat)
+            let othersHaveSome = tracker.unseen(in: card.suit).count > 0
+            if MoonPolicy.isBoss(card, state: state, seat: seat) {
+                if card.suit == .hearts { return "\(opener) Lead the \(card). Nobody can beat it, so it pulls in everyone's hearts." }
+                let draw = othersHaveSome ? " and draw out everyone's \(card.suit.name)" : ""
+                return "\(opener) Lead the \(card). Nobody can beat it, so you keep the lead\(draw)."
+            }
+            // Not a sure winner. Fine while everyone must follow suit: if someone beats it, there are no
+            // points in the trick for them to take, so the moon is still on.
             let someoneVoid = (0..<4).contains { $0 != seat && tracker.voids[$0].contains(card.suit) }
-            if card.suit != .hearts, !someoneVoid {
-                return "\(opener) Lead the \(card) now, while everyone still has \(card.suit.name) and can't throw points on it."
+            if card.suit != .hearts, othersHaveSome, !someoneVoid {
+                let higher = tracker.unseen(in: card.suit).filter { $0.rank > card.rank }.sorted { $0.rank > $1.rank }
+                let flush = higher.isEmpty || higher.count > 2 ? "" : " to draw out the \(listed(higher))"
+                return "\(opener) Lead the \(card) now\(flush), while everyone still has \(card.suit.name): if someone beats it, there are no points in the trick for them to take."
             }
             return "\(opener) Lead the \(card)."
         }
@@ -105,7 +121,7 @@ extension Coach {
         guard Moon.isAlive(for: seat, tricks: state.completedTricks),
               let reason = Moon.endsThisTrick(state: state, seat: seat),
               moonOnYourMind(state: state, seat: seat, pick: pick) else { return [] }
-        return ["The moon is off: \(reason)."]
+        return ["You can't shoot the moon anymore: \(reason)."]
     }
 
     /// Right after your moon shot ends: say so, so you switch back to avoiding points.
@@ -115,6 +131,6 @@ extension Coach {
               tricks.count - 1 - stop.trickIndex <= 1,
               Moon.penaltyTaken(Array(tricks.prefix(stop.trickIndex)))[seat] >= 3 else { return [] }
         let who = names[stop.winner]
-        return ["The moon is off: \(who) took the \(listed(stop.penaltyCards)) on trick \(stop.trickIndex + 1). Now keep your points down."]
+        return ["You can't shoot the moon anymore: \(who) took the \(listed(stop.penaltyCards)) on trick \(stop.trickIndex + 1). Now keep your points down."]
     }
 }
